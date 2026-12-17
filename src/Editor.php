@@ -1,0 +1,299 @@
+<?php
+/**
+ * Edits a link in every post that has it: a new URL, unlink, or its final URL (SPEC §6 F5).
+ *
+ * @package Performant\BrokenLinkChecker
+ */
+
+namespace Performant\BrokenLinkChecker;
+
+/**
+ * Changes posts only when asked about one link, and only with a revision to undo it (Must never 3).
+ * Reads and writes `post_content` with the HTML tag processor, so block comment delimiters and every
+ * other byte of the content stay as they were. Menu items are never edited: they keep no revision.
+ * The new URL is not checked here (Must never 7): its row waits for the next scan or a Recheck.
+ */
+final class Editor {
+
+	/**
+	 * Set the link's URL to a new one in every post that has it.
+	 *
+	 * @param int    $link_id The link's id.
+	 * @param string $new_url An http(s) URL or a root-relative path.
+	 * @return array{changed: int[], skipped: array<int, string>} Post ids changed; post id => why it was not.
+	 * @throws \InvalidArgumentException When the link is unknown or the new URL is not a web address.
+	 */
+	public static function replace_url( int $link_id, string $new_url ): array {
+		$link    = self::link( $link_id );
+		$new_url = self::clean_url( $new_url );
+		return self::edit_posts(
+			$link,
+			fn( string $html, string $base ) => self::set_url( $html, $base, (string) $link['url'], $new_url )
+		);
+	}
+
+	/**
+	 * Remove the link's `<a>` tags in every post that has it, keeping their text and inner markup.
+	 *
+	 * @param int $link_id The link's id.
+	 * @return array{changed: int[], skipped: array<int, string>} Post ids changed; post id => why it was not.
+	 * @throws \InvalidArgumentException When the link is unknown.
+	 */
+	public static function unlink( int $link_id ): array {
+		$link = self::link( $link_id );
+		return self::edit_posts(
+			$link,
+			fn( string $html, string $base ) => self::remove_anchors( $html, $base, (string) $link['url'] )
+		);
+	}
+
+	/**
+	 * Replace a permanently redirected link with the URL it redirects to.
+	 *
+	 * @param int $link_id The link's id.
+	 * @return array{changed: int[], skipped: array<int, string>} Post ids changed; post id => why it was not.
+	 * @throws \InvalidArgumentException When the link is unknown or has no permanent redirect.
+	 */
+	public static function update_to_final( int $link_id ): array {
+		$link = self::link( $link_id );
+		if ( 'redirected' !== ( $link['status'] ?? '' ) || '' === (string) ( $link['final_url'] ?? '' ) ) {
+			throw new \InvalidArgumentException( esc_html__( 'This link has no permanent redirect to follow.', 'performant-broken-link-checker' ) );
+		}
+		return self::replace_url( $link_id, (string) $link['final_url'] );
+	}
+
+	/**
+	 * Rewrite and save each post that has the link, then drop links left with no place.
+	 *
+	 * @param array<string, mixed>                         $link    The link's row.
+	 * @param callable(string, string): (string|\WP_Error) $rewrite Content and permalink => new content, or why not.
+	 * @return array{changed: int[], skipped: array<int, string>}
+	 */
+	private static function edit_posts( array $link, callable $rewrite ): array {
+		$links  = new Links();
+		$places = $links->places_for( array( (int) $link['id'] ) )[ (int) $link['id'] ] ?? array();
+		$result = array(
+			'changed' => array(),
+			'skipped' => array(),
+		);
+		foreach ( self::post_ids( $places ) as $post_id ) {
+			$outcome = self::edit_post( $post_id, $rewrite );
+			if ( true === $outcome ) {
+				$result['changed'][] = $post_id;
+			} else {
+				$result['skipped'][ $post_id ] = $outcome->get_error_message();
+			}
+		}
+		if ( $result['changed'] ) {
+			$links->delete_orphans();
+		}
+		return $result;
+	}
+
+	/**
+	 * Rewrite and save one post, unless it may not be changed.
+	 *
+	 * @param int                                          $post_id The post's id.
+	 * @param callable(string, string): (string|\WP_Error) $rewrite See edit_posts().
+	 * @return true|\WP_Error
+	 */
+	private static function edit_post( int $post_id, callable $rewrite ) {
+		$post = get_post( $post_id );
+		if ( ! $post instanceof \WP_Post ) {
+			return new \WP_Error( 'perflinks_gone', self::gone() );
+		}
+		$refusal = self::refusal( $post );
+		if ( null !== $refusal ) {
+			return $refusal;
+		}
+		$content = $rewrite( (string) $post->post_content, (string) get_permalink( $post ) );
+		return is_string( $content ) ? self::save( $post, $content ) : $content;
+	}
+
+	/**
+	 * The distinct post ids among a link's places; menu items are left out.
+	 *
+	 * @param array<int, array<string, mixed>> $places From Links::places_for().
+	 * @return int[]
+	 */
+	private static function post_ids( array $places ): array {
+		$ids = array();
+		foreach ( $places as $place ) {
+			if ( 'post' === $place['object_type'] ) {
+				$ids[ (int) $place['object_id'] ] = (int) $place['object_id'];
+			}
+		}
+		return array_values( $ids );
+	}
+
+	/**
+	 * Why this post must not be changed, or null when it may.
+	 *
+	 * @param \WP_Post $post The post.
+	 */
+	private static function refusal( \WP_Post $post ): ?\WP_Error {
+		if ( ! current_user_can( 'edit_post', $post->ID ) ) {
+			return new \WP_Error( 'perflinks_cannot_edit', __( "You can't edit this post.", 'performant-broken-link-checker' ) );
+		}
+		if ( ! wp_revisions_enabled( $post ) ) {
+			return new \WP_Error( 'perflinks_no_revisions', __( 'This post keeps no revisions, so it was not changed.', 'performant-broken-link-checker' ) );
+		}
+		return null;
+	}
+
+	/**
+	 * Store the current content as a revision when the latest one differs, then save the new content
+	 * as an editor's own save would (content filters for the current user, the save hooks, a revision).
+	 *
+	 * @param \WP_Post $post    The post.
+	 * @param string   $content The new content.
+	 * @return true|\WP_Error
+	 */
+	private static function save( \WP_Post $post, string $content ) {
+		$latest = wp_get_post_revisions( $post->ID, array( 'posts_per_page' => 1 ) );
+		$latest = reset( $latest );
+		if ( ! $latest instanceof \WP_Post || $latest->post_content !== $post->post_content ) {
+			wp_save_post_revision( $post->ID );
+		}
+		$updated = wp_update_post(
+			wp_slash(
+				array(
+					'ID'           => $post->ID,
+					'post_content' => $content,
+				)
+			),
+			true
+		);
+		return is_wp_error( $updated ) ? $updated : true;
+	}
+
+	/**
+	 * Set every matching `a href` and `img src` to the new URL.
+	 *
+	 * @param string $html    The content.
+	 * @param string $base    The post's permalink.
+	 * @param string $url     The stored URL.
+	 * @param string $new_url The new URL.
+	 * @return string|\WP_Error
+	 */
+	private static function set_url( string $html, string $base, string $url, string $new_url ) {
+		$processor = new \WP_HTML_Tag_Processor( $html );
+		$matched   = false;
+		while ( $processor->next_tag() ) {
+			$attribute = array(
+				'A'   => 'href',
+				'IMG' => 'src',
+			)[ $processor->get_tag() ] ?? null;
+			if ( null !== $attribute && self::matches( $processor->get_attribute( $attribute ), $base, $url ) ) {
+				$processor->set_attribute( $attribute, $new_url );
+				$matched = true;
+			}
+		}
+		return $matched ? $processor->get_updated_html() : new \WP_Error( 'perflinks_gone', self::gone() );
+	}
+
+	/**
+	 * Remove each matching `<a>` opening tag and the next `</a>` after it (anchors cannot nest), keeping
+	 * what is between. Images are left alone.
+	 *
+	 * @param string $html The content.
+	 * @param string $base The post's permalink.
+	 * @param string $url  The stored URL.
+	 * @return string|\WP_Error
+	 */
+	private static function remove_anchors( string $html, string $base, string $url ) {
+		// The tag processor keeps each tag's byte offset in its bookmarks, which only a subclass can read.
+		$processor = new class( $html ) extends \WP_HTML_Tag_Processor {
+			/**
+			 * The current tag's byte offset and length.
+			 *
+			 * @return array{0: int, 1: int}
+			 */
+			public function span(): array {
+				$this->set_bookmark( 'perflinks' );
+				$span = $this->bookmarks['perflinks'];
+				$this->release_bookmark( 'perflinks' );
+				return array( $span->start, $span->length );
+			}
+		};
+		$spans     = array();
+		$open      = false;
+		$images    = false;
+		while ( $processor->next_tag( array( 'tag_closers' => 'visit' ) ) ) {
+			$tag = $processor->get_tag();
+			if ( 'IMG' === $tag ) {
+				$images = $images || self::matches( $processor->get_attribute( 'src' ), $base, $url );
+			} elseif ( 'A' === $tag && $processor->is_tag_closer() ) {
+				if ( $open ) {
+					$spans[] = $processor->span();
+				}
+				$open = false;
+			} elseif ( 'A' === $tag ) {
+				$open = self::matches( $processor->get_attribute( 'href' ), $base, $url );
+				if ( $open ) {
+					$spans[] = $processor->span();
+				}
+			}
+		}
+		if ( ! $spans ) {
+			$reason = $images ? __( "Images can't be unlinked; edit the URL instead.", 'performant-broken-link-checker' ) : self::gone();
+			return new \WP_Error( 'perflinks_not_unlinked', $reason );
+		}
+		// From the end, so earlier offsets stay right.
+		foreach ( array_reverse( $spans ) as [ $start, $length ] ) {
+			$html = substr_replace( $html, '', $start, $length );
+		}
+		return $html;
+	}
+
+	/**
+	 * Whether an attribute's value is the stored URL, normalised as Places stored it.
+	 *
+	 * @param string|true|null $value The attribute value.
+	 * @param string           $base  The post's permalink.
+	 * @param string           $url   The stored URL.
+	 */
+	private static function matches( $value, string $base, string $url ): bool {
+		return Extractor::url_from_attribute( $value, $base ) === $url;
+	}
+
+	/**
+	 * The link's row.
+	 *
+	 * @param int $link_id The link's id.
+	 * @return array<string, mixed>
+	 * @throws \InvalidArgumentException When there is no such link.
+	 */
+	private static function link( int $link_id ): array {
+		$link = ( new Links() )->get( $link_id );
+		if ( ! $link ) {
+			throw new \InvalidArgumentException( esc_html__( 'Link not found.', 'performant-broken-link-checker' ) );
+		}
+		return $link;
+	}
+
+	/**
+	 * A new URL, trimmed and cleaned: http(s) with a host, or a root-relative path.
+	 *
+	 * @param string $url As typed.
+	 * @throws \InvalidArgumentException When it is neither.
+	 */
+	private static function clean_url( string $url ): string {
+		$url    = esc_url_raw( trim( $url ) );
+		$scheme = strtolower( (string) wp_parse_url( $url, PHP_URL_SCHEME ) );
+		$valid  = in_array( $scheme, array( 'http', 'https' ), true )
+			? '' !== (string) wp_parse_url( $url, PHP_URL_HOST )
+			: str_starts_with( $url, '/' ) && ! str_starts_with( $url, '//' );
+		if ( ! $valid ) {
+			throw new \InvalidArgumentException( esc_html__( 'Enter a web address starting with http:// or https://.', 'performant-broken-link-checker' ) );
+		}
+		return $url;
+	}
+
+	/**
+	 * The reason for a post whose content no longer has the link.
+	 */
+	private static function gone(): string {
+		return __( 'The link is no longer in this post.', 'performant-broken-link-checker' );
+	}
+}
