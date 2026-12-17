@@ -264,18 +264,117 @@ final class Links {
 	}
 
 	/**
-	 * Rows per status, for the tabs and the status line.
+	 * Rows per status, for the tabs and the status line. Ignored rows are left out.
 	 *
 	 * @return array<string, int> Status => rows; statuses with no rows are absent.
 	 */
 	public function counts(): array {
 		global $wpdb;
-		$rows   = $this->quietly( fn() => $wpdb->get_results( $wpdb->prepare( 'SELECT status, COUNT(*) AS n FROM %i GROUP BY status', Lifecycle::links_table() ), ARRAY_A ) );
+		$rows   = $this->quietly( fn() => $wpdb->get_results( $wpdb->prepare( 'SELECT status, COUNT(*) AS n FROM %i WHERE ignored = 0 GROUP BY status', Lifecycle::links_table() ), ARRAY_A ) );
 		$counts = array();
 		foreach ( is_array( $rows ) ? $rows : array() as $row ) {
 			$counts[ (string) $row['status'] ] = (int) $row['n'];
 		}
 		return $counts;
+	}
+
+	/**
+	 * One page of links not ignored, for the results screen, in two queries (the rows and their total).
+	 * The filter: `statuses` (none: every status), `search` (in the URL and the link text), `type` (a
+	 * post type, or `menus`), and `by_failure` (newest first failure first; otherwise newest check first).
+	 *
+	 * @param array<string, mixed> $filter The filter.
+	 * @param int                  $limit  Rows per page.
+	 * @param int                  $offset Rows to skip.
+	 * @return array{rows: array<int, array<string, mixed>>, total: int}
+	 */
+	public function page( array $filter, int $limit, int $offset ): array {
+		global $wpdb;
+		[ $where, $values ] = $this->page_where( $filter );
+		$order              = empty( $filter['by_failure'] ) ? 'l.last_checked DESC, l.id DESC' : 'l.first_failed DESC, l.id DESC';
+		$from               = 'FROM %i l WHERE ' . $where;
+		$tables             = array( Lifecycle::links_table() );
+		$rows               = $this->quietly( fn() => $wpdb->get_results( $wpdb->prepare( "SELECT l.* {$from} ORDER BY {$order} LIMIT %d OFFSET %d", ...array_merge( $tables, $values, array( max( 0, $limit ), max( 0, $offset ) ) ) ), ARRAY_A ) ); // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $from and $order are fixed text built here.
+		$total              = $this->quietly( fn() => $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) {$from}", ...array_merge( $tables, $values ) ) ) ); // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $from is fixed text built here.
+		return array(
+			'rows'  => is_array( $rows ) ? $rows : array(),
+			'total' => (int) $total,
+		);
+	}
+
+	/**
+	 * The places of these links, in one query, with each post's title and type and each menu item's menu.
+	 *
+	 * @param int[]  $link_ids Link ids.
+	 * @param string $type     Only places of this post type, or `menus`; empty for every place.
+	 * @return array<int, array<int, array<string, mixed>>> Link id => its places, in the order stored.
+	 */
+	public function places_for( array $link_ids, string $type = '' ): array {
+		global $wpdb;
+		$link_ids = array_values( array_filter( array_map( 'intval', $link_ids ) ) );
+		if ( ! $link_ids ) {
+			return array();
+		}
+		[ $type_sql, $type_values ] = $this->type_where( $type );
+		$ids                        = implode( ', ', array_fill( 0, count( $link_ids ), '%d' ) );
+		$sql                        = 'SELECT p.link_id, p.object_type, p.object_id, p.link_text, po.post_title, po.post_type, t.term_id AS menu_id, t.name AS menu_name FROM %i p'
+			. " LEFT JOIN {$wpdb->posts} po ON p.object_type = 'post' AND po.ID = p.object_id"
+			. " LEFT JOIN {$wpdb->term_relationships} tr ON p.object_type = 'menu_item' AND tr.object_id = p.object_id"
+			. " LEFT JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id AND tt.taxonomy = 'nav_menu'"
+			. " LEFT JOIN {$wpdb->terms} t ON t.term_id = tt.term_id"
+			. " WHERE p.link_id IN ({$ids}) AND {$type_sql} ORDER BY p.link_id, p.id";
+		$rows                       = $this->quietly( fn() => $wpdb->get_results( $wpdb->prepare( $sql, Lifecycle::places_table(), ...array_merge( $link_ids, $type_values ) ), ARRAY_A ) ); // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $sql is fixed text and placeholders built above.
+		$places                     = array();
+		foreach ( is_array( $rows ) ? $rows : array() as $row ) {
+			$places[ (int) $row['link_id'] ][] = $row;
+		}
+		return $places;
+	}
+
+	/**
+	 * The WHERE clause of page(), on links aliased `l`.
+	 *
+	 * @param array<string, mixed> $filter See page().
+	 * @return array{0: string, 1: array<int, string|int>} SQL and its values.
+	 */
+	private function page_where( array $filter ): array {
+		global $wpdb;
+		$where    = array( 'l.ignored = 0' );
+		$values   = array();
+		$statuses = array_values( array_map( 'strval', $filter['statuses'] ?? array() ) );
+		if ( $statuses ) {
+			$where[] = 'l.status IN (' . implode( ', ', array_fill( 0, count( $statuses ), '%s' ) ) . ')';
+			array_push( $values, ...$statuses );
+		}
+		$search = trim( (string) ( $filter['search'] ?? '' ) );
+		if ( '' !== $search ) {
+			$like    = '%' . $wpdb->esc_like( $search ) . '%';
+			$where[] = '(l.url LIKE %s OR EXISTS (SELECT 1 FROM %i s WHERE s.link_id = l.id AND s.link_text LIKE %s))';
+			array_push( $values, $like, Lifecycle::places_table(), $like );
+		}
+		$type = (string) ( $filter['type'] ?? '' );
+		if ( '' !== $type ) {
+			[ $type_sql, $type_values ] = $this->type_where( $type );
+			$where[]                    = "EXISTS (SELECT 1 FROM %i p LEFT JOIN {$wpdb->posts} po ON p.object_type = 'post' AND po.ID = p.object_id WHERE p.link_id = l.id AND {$type_sql})";
+			array_push( $values, Lifecycle::places_table(), ...$type_values );
+		}
+		return array( implode( ' AND ', $where ), $values );
+	}
+
+	/**
+	 * A condition on places aliased `p` and their posts aliased `po`: one post type, `menus`, or any.
+	 *
+	 * @param string $type A post type, `menus`, or empty.
+	 * @return array{0: string, 1: array<int, string>} SQL and its values.
+	 */
+	private function type_where( string $type ): array {
+		if ( '' === $type ) {
+			return array( '1 = 1', array() );
+		}
+		if ( 'menus' === $type ) {
+			return array( "p.object_type = 'menu_item'", array() );
+		}
+		return array( "p.object_type = 'post' AND po.post_type = %s", array( $type ) );
 	}
 
 	/**
