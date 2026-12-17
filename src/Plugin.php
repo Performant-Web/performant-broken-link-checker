@@ -29,6 +29,7 @@ final class Plugin {
 		self::$booted = true;
 
 		Lifecycle::register();
+		Places::register();
 
 		/**
 		 * Fires once the plugin has booted.
