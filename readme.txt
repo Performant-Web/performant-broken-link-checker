@@ -19,3 +19,4 @@ Performant Broken Link Checker is in development and not yet released.
 * In development.
 * The links and places tables, created on activation (on every site of a network), with caps of 50,000 links and 200,000 places (filters `perflinks_max_links` and `perflinks_max_places`).
 * A published post's links (and a menu's custom links) are re-read when it is saved, with no HTTP request and at most three queries; drafts, private, trashed and deleted posts lose their places. Post types: every public type except attachments (filter `perflinks_post_types`).
+* Checker: one link fetched safely: HEAD first, GET when the server answers 405, 501 or 403; at most 5 redirects, each address checked; 10-second timeout (filter `perflinks_timeout`); at most 64 KB read; no cookies or credentials; never a private address.
