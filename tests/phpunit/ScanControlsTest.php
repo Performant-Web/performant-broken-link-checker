@@ -1,0 +1,172 @@
+<?php
+/**
+ * Scan now, Cancel, the progress route and the script's enqueue (SPEC §6 F2).
+ *
+ * @package Performant\BrokenLinkChecker
+ */
+
+namespace Performant\BrokenLinkChecker\Tests;
+
+use Performant\BrokenLinkChecker\Admin\ScanControls;
+use Performant\BrokenLinkChecker\Jobs;
+use Performant\BrokenLinkChecker\Lifecycle;
+use Performant\BrokenLinkChecker\Scanner;
+use RuntimeException;
+use WP_REST_Request;
+use WP_UnitTestCase;
+use WPDieException;
+
+/**
+ * Covers Admin\ScanControls.
+ */
+class ScanControlsTest extends WP_UnitTestCase {
+
+	public function set_up() {
+		parent::set_up();
+		Lifecycle::install();
+		Scanner::register();
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		add_filter( 'wp_redirect', array( $this, 'stop_redirect' ) );
+		$_POST    = array();
+		$_REQUEST = array();
+	}
+
+	public function tear_down() {
+		remove_filter( 'wp_redirect', array( $this, 'stop_redirect' ) );
+		Jobs::cancel( Scanner::JOB );
+		delete_option( Jobs::PREFIX . Scanner::JOB );
+		$_POST    = array();
+		$_REQUEST = array();
+		wp_dequeue_script( ScanControls::SCRIPT );
+		perflinks_drop_tables();
+		parent::tear_down();
+	}
+
+	/**
+	 * Throw the redirect's address instead of sending it, so the handler stops before exit.
+	 *
+	 * @param string $location The address.
+	 * @throws RuntimeException Always.
+	 */
+	public function stop_redirect( $location ) {
+		throw new RuntimeException( esc_url_raw( (string) $location ) );
+	}
+
+	public function test_start_starts_the_scan_and_a_second_start_says_already_running() {
+		$this->assertStringContainsString( 'perflinks_notice=started', $this->post( 'handle_start', wp_create_nonce( ScanControls::NONCE ) ) );
+		$this->assertTrue( Scanner::status()['running'] );
+
+		$this->assertStringContainsString( 'perflinks_notice=running', $this->post( 'handle_start', wp_create_nonce( ScanControls::NONCE ) ) );
+	}
+
+	public function test_cancel_stops_the_scan() {
+		Scanner::start();
+
+		$this->assertStringContainsString( 'perflinks_notice=cancelled', $this->post( 'handle_cancel', wp_create_nonce( ScanControls::NONCE ) ) );
+		$this->assertFalse( Scanner::status()['running'] );
+		$this->assertTrue( Scanner::status()['cancelled'] );
+	}
+
+	public function test_a_bad_nonce_or_an_editor_gets_403_and_starts_nothing() {
+		$this->assertSame( 403, $this->post( 'handle_start', 'bad-nonce' ) );
+		$this->assertFalse( Scanner::status()['running'] );
+
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'editor' ) ) );
+		$this->assertSame( 403, $this->post( 'handle_start', wp_create_nonce( ScanControls::NONCE ) ) );
+		$this->assertFalse( Scanner::status()['running'] );
+
+		Scanner::start();
+		$this->assertSame( 403, $this->post( 'handle_cancel', wp_create_nonce( ScanControls::NONCE ) ) );
+		$this->assertTrue( Scanner::status()['running'] );
+	}
+
+	public function test_the_route_answers_an_administrator_an_editor_and_a_visitor() {
+		$response = $this->get_status();
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame(
+			array(
+				'running'    => false,
+				'phase'      => null,
+				'done'       => null,
+				'total'      => null,
+				'started'    => null,
+				'finished'   => null,
+				'cancelled'  => false,
+				'last_error' => null,
+			),
+			$response->get_data()
+		);
+
+		Scanner::start();
+		$data = $this->get_status()->get_data();
+		$this->assertTrue( $data['running'] );
+		$this->assertSame( 'finding', $data['phase'] );
+		$this->assertSame( 0, $data['done'] );
+
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'editor' ) ) );
+		$this->assertSame( 403, $this->get_status()->get_status() );
+
+		wp_set_current_user( 0 );
+		$this->assertSame( 401, $this->get_status()->get_status() );
+	}
+
+	public function test_the_script_is_enqueued_only_on_our_screen() {
+		ScanControls::enqueue( 'index.php' );
+		$this->assertFalse( wp_script_is( ScanControls::SCRIPT, 'enqueued' ) );
+
+		ScanControls::enqueue( 'tools_page_performant-broken-link-checker' );
+		$this->assertTrue( wp_script_is( ScanControls::SCRIPT, 'enqueued' ) );
+		$this->assertContains( 'wp-api-fetch', wp_scripts()->registered[ ScanControls::SCRIPT ]->deps );
+	}
+
+	public function test_the_controls_show_the_button_the_last_scan_and_cancel_while_running() {
+		$html = $this->controls();
+		$this->assertStringContainsString( 'Scan now', $html );
+		$this->assertStringContainsString( 'No scan has run yet.', $html );
+		$this->assertStringNotContainsString( 'Cancel', $html );
+
+		Scanner::start();
+		$html = $this->controls();
+		$this->assertMatchesRegularExpression( '/<button[^>]*disabled[^>]*>Scan now/', $html );
+		$this->assertStringContainsString( 'Cancel', $html );
+		$this->assertStringContainsString( 'aria-live="polite"', $html );
+		$this->assertStringContainsString( 'Finding links…', $html );
+	}
+
+	/**
+	 * Call a form handler as a POST with this nonce.
+	 *
+	 * @param string $handler handle_start or handle_cancel.
+	 * @param string $nonce   The nonce.
+	 * @return string|int The redirect's address, or the wp_die() code.
+	 */
+	private function post( string $handler, string $nonce ) {
+		$_POST['_wpnonce']    = $nonce;
+		$_REQUEST['_wpnonce'] = $nonce;
+		try {
+			ScanControls::$handler();
+		} catch ( RuntimeException $e ) {
+			return $e->getMessage();
+		} catch ( WPDieException $e ) {
+			return (int) $e->getCode();
+		}
+		$this->fail( 'The handler neither redirected nor died.' );
+	}
+
+	/**
+	 * GET the progress route as the current user.
+	 */
+	private function get_status(): \WP_REST_Response {
+		do_action( 'rest_api_init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Core's hook, so the route is registered on the test server.
+		return rest_get_server()->dispatch( new WP_REST_Request( 'GET', '/performant-links/v1/scan' ) );
+	}
+
+	/**
+	 * The controls' HTML.
+	 */
+	private function controls(): string {
+		ob_start();
+		ScanControls::render();
+		return (string) ob_get_clean();
+	}
+}

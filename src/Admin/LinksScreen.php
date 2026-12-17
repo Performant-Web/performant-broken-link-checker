@@ -11,8 +11,8 @@ use Performant\BrokenLinkChecker\Lifecycle;
 use Performant\BrokenLinkChecker\Links;
 
 /**
- * The results screen (SPEC §6 F4, Decision 6). Server-rendered with WordPress's own list table; it
- * loads no script or style of its own, and nothing runs outside this screen but the menu entry.
+ * The results screen (SPEC §6 F4, Decision 6). Server-rendered with WordPress's own list table, below
+ * the scan controls (ScanControls); nothing runs outside this screen but the menu entry.
  */
 final class LinksScreen {
 
@@ -72,6 +72,7 @@ final class LinksScreen {
 			echo '<div class="notice notice-error"><p>' . esc_html__( "The plugin's tables are missing. Deactivate and activate the plugin to create them.", 'performant-broken-link-checker' ) . '</p></div></div>';
 			return;
 		}
+		ScanControls::render();
 		$table = new LinksTable( new Links() );
 		$table->prepare_items();
 		$table->views();
