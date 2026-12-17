@@ -17,3 +17,4 @@ Performant Broken Link Checker is in development and not yet released.
 
 = 0.1.0 =
 * In development.
+* The links and places tables, created on activation (on every site of a network), with caps of 50,000 links and 200,000 places (filters `perflinks_max_links` and `perflinks_max_places`).

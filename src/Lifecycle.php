@@ -1,0 +1,156 @@
+<?php
+/**
+ * Activation and the plugin's two tables.
+ *
+ * @package Performant\BrokenLinkChecker
+ */
+
+namespace Performant\BrokenLinkChecker;
+
+/**
+ * Creates and versions `perflinks_links` and `perflinks_places` (SPEC §7), per site.
+ *
+ * The stored version is compared only on our screen and at the start of a job batch (maybe_upgrade()),
+ * never on other requests, so the front end and other admin screens stay at +0 queries (SPEC §8).
+ */
+final class Lifecycle {
+
+	public const DB_VERSION        = '1';
+	public const DB_VERSION_OPTION = 'perflinks_db_version';
+
+	/**
+	 * Hooks that must run on every request: only the new-site hook, which costs no query.
+	 */
+	public static function register(): void {
+		add_action( 'wp_initialize_site', array( self::class, 'install_new_site' ), 900 );
+	}
+
+	/**
+	 * Activation hook.
+	 *
+	 * @param bool $network_wide Whether the plugin is being network-activated.
+	 */
+	public static function activate( $network_wide = false ): void {
+		if ( ! is_multisite() || ! $network_wide ) {
+			self::install();
+			return;
+		}
+		$site_ids = get_sites(
+			array(
+				'fields' => 'ids',
+				'number' => 0,
+			)
+		);
+		foreach ( $site_ids as $site_id ) {
+			switch_to_blog( (int) $site_id );
+			self::install();
+			restore_current_blog();
+		}
+	}
+
+	/**
+	 * A site created after network activation gets the tables too.
+	 *
+	 * @param \WP_Site $site The new site.
+	 */
+	public static function install_new_site( $site ): void {
+		$network_plugins = (array) get_site_option( 'active_sitewide_plugins', array() );
+		if ( ! isset( $network_plugins[ plugin_basename( PERFLINKS_FILE ) ] ) ) {
+			return;
+		}
+		switch_to_blog( (int) $site->blog_id );
+		self::install();
+		restore_current_blog();
+	}
+
+	/**
+	 * Install the tables when the stored version is not the current one.
+	 */
+	public static function maybe_upgrade(): void {
+		if ( self::DB_VERSION !== get_option( self::DB_VERSION_OPTION ) ) {
+			self::install();
+		}
+	}
+
+	/**
+	 * Create or update both tables on the current site and store the version. Safe to run again.
+	 */
+	public static function install(): void {
+		global $wpdb;
+		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+
+		$charset_collate = $wpdb->get_charset_collate();
+		$links           = self::links_table();
+		$places          = self::places_table();
+
+		// dbDelta's format: lower-case types, two spaces after PRIMARY KEY, one key per line.
+		dbDelta(
+			"CREATE TABLE {$links} (
+id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+url_hash char(40) NOT NULL,
+url text NOT NULL,
+host varchar(191) NOT NULL DEFAULT '',
+kind varchar(10) NOT NULL,
+status varchar(20) NOT NULL DEFAULT 'unchecked',
+http_code smallint(5) unsigned NOT NULL DEFAULT 0,
+reason varchar(255) NOT NULL DEFAULT '',
+fail_count tinyint(3) unsigned NOT NULL DEFAULT 0,
+first_failed datetime NULL,
+last_checked datetime NULL,
+next_check datetime NULL,
+final_url text NULL,
+ignored tinyint(1) NOT NULL DEFAULT 0,
+PRIMARY KEY  (id),
+UNIQUE KEY url_hash (url_hash),
+KEY status_last_checked (status,last_checked),
+KEY next_check (next_check),
+KEY host (host)
+) {$charset_collate};
+CREATE TABLE {$places} (
+id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+link_id bigint(20) unsigned NOT NULL,
+object_type varchar(20) NOT NULL,
+object_id bigint(20) unsigned NOT NULL,
+field varchar(40) NOT NULL,
+link_text varchar(200) NOT NULL DEFAULT '',
+PRIMARY KEY  (id),
+KEY link_id (link_id),
+KEY object (object_type,object_id)
+) {$charset_collate};"
+		);
+
+		update_option( self::DB_VERSION_OPTION, self::DB_VERSION, false );
+	}
+
+	/**
+	 * Whether both tables exist on the current site. Two cheap queries; for the status line and Repair.
+	 */
+	public static function tables_exist(): bool {
+		global $wpdb;
+		$suppress = $wpdb->suppress_errors( true );
+		$exists   = true;
+		foreach ( array( self::links_table(), self::places_table() ) as $table ) {
+			// SELECT rather than SHOW TABLES, which can't see the temporary tables the test suite makes.
+			$wpdb->get_var( $wpdb->prepare( 'SELECT 1 FROM %i LIMIT 1', $table ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Our own table; an existence probe is not cached.
+			$exists = $exists && '' === $wpdb->last_error;
+		}
+		$wpdb->suppress_errors( $suppress );
+		return $exists;
+	}
+
+	/**
+	 * The links table name on the current site.
+	 */
+	public static function links_table(): string {
+		global $wpdb;
+		return $wpdb->prefix . 'perflinks_links';
+	}
+
+	/**
+	 * The places table name on the current site.
+	 */
+	public static function places_table(): string {
+		global $wpdb;
+		return $wpdb->prefix . 'perflinks_places';
+	}
+}
