@@ -26,7 +26,7 @@ final class Lifecycle {
 	}
 
 	/**
-	 * Activation hook: the tables, and the rechecks event when links are due.
+	 * Activation hook: the tables, the rechecks event when links are due, and the weekly event.
 	 *
 	 * @param bool $network_wide Whether the plugin is being network-activated.
 	 */
@@ -36,12 +36,13 @@ final class Lifecycle {
 			static function (): void {
 				self::install();
 				Rechecks::schedule();
+				WeeklyScan::schedule();
 			}
 		);
 	}
 
 	/**
-	 * Deactivation hook: unschedule every job event and the rechecks event. The data stays (SPEC §10).
+	 * Deactivation hook: unschedule every job event, the rechecks event and the weekly event. The data stays (SPEC §10).
 	 *
 	 * @param bool $network_wide Whether the plugin is being network-deactivated.
 	 */
@@ -51,6 +52,7 @@ final class Lifecycle {
 			static function (): void {
 				Jobs::deactivate();
 				Rechecks::unschedule();
+				WeeklyScan::unschedule();
 			}
 		);
 	}
@@ -80,7 +82,7 @@ final class Lifecycle {
 	}
 
 	/**
-	 * A site created after network activation gets the tables too.
+	 * A site created after network activation gets the tables and the weekly event too.
 	 *
 	 * @param \WP_Site $site The new site.
 	 */
@@ -91,6 +93,7 @@ final class Lifecycle {
 		}
 		switch_to_blog( (int) $site->blog_id );
 		self::install();
+		WeeklyScan::schedule();
 		restore_current_blog();
 	}
 

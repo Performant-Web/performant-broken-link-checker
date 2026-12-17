@@ -71,9 +71,10 @@ final class Scanner {
 	/**
 	 * Start a scan.
 	 *
+	 * @param string $trigger What started it: manual (Scan now, WP-CLI) or weekly (WeeklyScan).
 	 * @return bool False when a scan is already running or the tables are missing.
 	 */
-	public static function start(): bool {
+	public static function start( string $trigger = 'manual' ): bool {
 		if ( ! Lifecycle::tables_exist() ) {
 			Jobs::record_error( self::JOB, __( "The plugin's tables are missing.", 'performant-broken-link-checker' ) );
 			return false;
@@ -88,7 +89,7 @@ final class Scanner {
 				'done'     => 0,
 				'total'    => 0,
 				'throttle' => array(),
-				'trigger'  => 'manual',
+				'trigger'  => sanitize_key( $trigger ),
 			)
 		);
 	}

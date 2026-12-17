@@ -1,6 +1,6 @@
 <?php
 /**
- * Scan now and Cancel on the screen, with the scan's progress.
+ * Scan now and Cancel on the screen, with the scan's progress and the weekly and email settings.
  *
  * @package Performant\BrokenLinkChecker
  */
@@ -8,21 +8,26 @@
 namespace Performant\BrokenLinkChecker\Admin;
 
 use Performant\BrokenLinkChecker\Scanner;
+use Performant\BrokenLinkChecker\Settings;
+use Performant\BrokenLinkChecker\WeeklyScan;
 use WP_REST_Response;
 
 /**
  * The scan controls (SPEC §6 F2): two plain forms posting to admin-post.php, so Start and Cancel work
  * without JavaScript, and a REST route that a small script polls every 5 seconds while a scan runs.
- * A scan starts only from the owner's click (Must never 7).
+ * A scan starts only from the owner's click, or weekly while the switch beside Scan now is on (Must
+ * never 7). The settings (F9) are a third plain form beside the buttons, so they are seen before the first scan.
  */
 final class ScanControls {
 
-	public const NONCE       = 'perflinks_scan';
-	public const START       = 'perflinks_scan_start';
-	public const CANCEL      = 'perflinks_scan_cancel';
-	public const SCRIPT      = 'perflinks-scan-progress';
-	public const NAMESPACE   = 'performant-links/v1';
-	public const HOOK_SUFFIX = 'tools_page_' . LinksScreen::SLUG;
+	public const NONCE          = 'perflinks_scan';
+	public const START          = 'perflinks_scan_start';
+	public const CANCEL         = 'perflinks_scan_cancel';
+	public const SAVE           = 'perflinks_settings_save';
+	public const SETTINGS_NONCE = 'perflinks_settings';
+	public const SCRIPT         = 'perflinks-scan-progress';
+	public const NAMESPACE      = 'performant-links/v1';
+	public const HOOK_SUFFIX    = 'tools_page_' . LinksScreen::SLUG;
 
 	/**
 	 * Hook the form handlers, the route and the script. Adds hooks only: no query.
@@ -30,6 +35,7 @@ final class ScanControls {
 	public static function register(): void {
 		add_action( 'admin_post_' . self::START, array( self::class, 'handle_start' ) );
 		add_action( 'admin_post_' . self::CANCEL, array( self::class, 'handle_cancel' ) );
+		add_action( 'admin_post_' . self::SAVE, array( self::class, 'handle_settings' ) );
 		add_action( 'rest_api_init', array( self::class, 'register_route' ) );
 		add_action( 'admin_enqueue_scripts', array( self::class, 'enqueue' ) );
 	}
@@ -49,6 +55,33 @@ final class ScanControls {
 		self::verify();
 		Scanner::cancel();
 		self::back( 'cancelled' );
+	}
+
+	/**
+	 * Save: both switches and the address. An invalid address saves nothing and comes back with the
+	 * typed value, so it can be corrected.
+	 */
+	public static function handle_settings(): void {
+		self::verify( self::SETTINGS_NONCE );
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- verify() checked the nonce.
+		$to = isset( $_POST['perflinks_email_to'] ) ? trim( sanitize_text_field( wp_unslash( $_POST['perflinks_email_to'] ) ) ) : '';
+		if ( '' !== $to && ! is_email( $to ) ) {
+			$args = array(
+				'perflinks_notice'   => 'invalid_email',
+				'perflinks_email_to' => rawurlencode( $to ),
+			);
+			wp_safe_redirect( add_query_arg( $args, LinksScreen::url() ) );
+			exit;
+		}
+		Settings::update(
+			array(
+				'weekly'   => ! empty( $_POST['perflinks_weekly'] ),
+				'email'    => ! empty( $_POST['perflinks_email'] ),
+				'email_to' => $to,
+			)
+		);
+		// phpcs:enable WordPress.Security.NonceVerification.Missing
+		self::back( 'saved' );
 	}
 
 	/**
@@ -105,7 +138,51 @@ final class ScanControls {
 			esc_attr__( 'Checked %1$d of %2$d links', 'performant-broken-link-checker' ),
 			esc_html( $running ? self::progress( $status ) : self::last_scan() )
 		);
+		self::settings_form();
 		echo '</div>';
+		self::next_scan();
+	}
+
+	/**
+	 * The weekly switch, the email switch and its address, with a Save button.
+	 */
+	private static function settings_form(): void {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only refills the field after a refused save.
+		$typed = isset( $_GET['perflinks_email_to'] ) ? sanitize_text_field( wp_unslash( $_GET['perflinks_email_to'] ) ) : '';
+		printf( '<form method="post" action="%s" style="margin:0;display:flex;flex-wrap:wrap;align-items:center;gap:8px;">', esc_url( admin_url( 'admin-post.php' ) ) );
+		printf( '<input type="hidden" name="action" value="%s">', esc_attr( self::SAVE ) );
+		wp_nonce_field( self::SETTINGS_NONCE );
+		self::checkbox( 'perflinks_weekly', __( 'Scan automatically every week', 'performant-broken-link-checker' ), (bool) Settings::get( 'weekly' ) );
+		self::checkbox( 'perflinks_email', __( 'Email me about new broken links', 'performant-broken-link-checker' ), (bool) Settings::get( 'email' ) );
+		printf(
+			'<label for="perflinks-email-to">%1$s</label> <input type="email" id="perflinks-email-to" name="perflinks_email_to" class="regular-text" value="%2$s">',
+			esc_html__( 'Send to', 'performant-broken-link-checker' ),
+			esc_attr( '' !== $typed ? $typed : Settings::email_to() )
+		);
+		printf( '<button type="submit" class="button button-secondary">%s</button></form>', esc_html__( 'Save', 'performant-broken-link-checker' ) );
+	}
+
+	/**
+	 * One labelled checkbox.
+	 *
+	 * @param string $name    The field's name.
+	 * @param string $label   The label.
+	 * @param bool   $checked Whether it is checked.
+	 */
+	private static function checkbox( string $name, string $label, bool $checked ): void {
+		printf( '<label><input type="checkbox" name="%1$s" value="1"%2$s> %3$s</label>', esc_attr( $name ), checked( $checked, true, false ), esc_html( $label ) );
+	}
+
+	/**
+	 * The next automatic scan's date, when the weekly switch is on.
+	 */
+	private static function next_scan(): void {
+		$next = WeeklyScan::next();
+		if ( ! Settings::get( 'weekly' ) || null === $next ) {
+			return;
+		}
+		/* translators: %s: the date and time of the next automatic scan. */
+		printf( '<p class="description">%s</p>', esc_html( sprintf( __( 'Next automatic scan: %s', 'performant-broken-link-checker' ), (string) wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $next ) ) ) );
 	}
 
 	/**
@@ -161,13 +238,19 @@ final class ScanControls {
 	 */
 	private static function notices( string $last_error ): void {
 		$messages = array(
-			'started'   => __( 'Scan started.', 'performant-broken-link-checker' ),
-			'running'   => __( 'A scan is already running.', 'performant-broken-link-checker' ),
-			'cancelled' => __( 'Scan cancelled.', 'performant-broken-link-checker' ),
+			'started'       => __( 'Scan started.', 'performant-broken-link-checker' ),
+			'running'       => __( 'A scan is already running.', 'performant-broken-link-checker' ),
+			'cancelled'     => __( 'Scan cancelled.', 'performant-broken-link-checker' ),
+			'saved'         => __( 'Settings saved.', 'performant-broken-link-checker' ),
+			'invalid_email' => __( 'Enter a valid email address.', 'performant-broken-link-checker' ),
 		);
 		$notice   = isset( $_GET['perflinks_notice'] ) ? sanitize_key( wp_unslash( $_GET['perflinks_notice'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only picks which fixed message to show.
 		if ( isset( $messages[ $notice ] ) ) {
-			printf( '<div class="notice notice-%1$s is-dismissible"><p>%2$s</p></div>', 'running' === $notice ? 'warning' : 'success', esc_html( $messages[ $notice ] ) );
+			$type = array(
+				'running'       => 'warning',
+				'invalid_email' => 'error',
+			);
+			printf( '<div class="notice notice-%1$s is-dismissible"><p>%2$s</p></div>', esc_attr( $type[ $notice ] ?? 'success' ), esc_html( $messages[ $notice ] ) );
 		}
 		if ( '' !== $last_error ) {
 			printf( '<div class="notice notice-error"><p>%s</p></div>', esc_html( $last_error ) );
@@ -191,10 +274,12 @@ final class ScanControls {
 
 	/**
 	 * Stop with 403 unless the user may run scans and the nonce is good.
+	 *
+	 * @param string $action The nonce's action.
 	 */
-	private static function verify(): void {
+	private static function verify( string $action = self::NONCE ): void {
 		$nonce = isset( $_POST['_wpnonce'] ) ? sanitize_text_field( wp_unslash( $_POST['_wpnonce'] ) ) : '';
-		if ( ! current_user_can( LinksScreen::capability() ) || ! wp_verify_nonce( $nonce, self::NONCE ) ) {
+		if ( ! current_user_can( LinksScreen::capability() ) || ! wp_verify_nonce( $nonce, $action ) ) {
 			wp_die( esc_html__( 'Sorry, you are not allowed to do that.', 'performant-broken-link-checker' ), 403 );
 		}
 	}
@@ -202,7 +287,7 @@ final class ScanControls {
 	/**
 	 * Back to the screen with a notice.
 	 *
-	 * @param string $notice started, running or cancelled.
+	 * @param string $notice started, running, cancelled or saved.
 	 */
 	private static function back( string $notice ): void {
 		wp_safe_redirect( add_query_arg( 'perflinks_notice', $notice, LinksScreen::url() ) );

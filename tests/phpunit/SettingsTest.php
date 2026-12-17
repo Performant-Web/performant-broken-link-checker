@@ -1,0 +1,53 @@
+<?php
+/**
+ * Covers Settings: F9's two switches and the address (SPEC §6 F9).
+ *
+ * @package Performant\BrokenLinkChecker
+ */
+
+namespace Performant\BrokenLinkChecker\Tests;
+
+use Performant\BrokenLinkChecker\Settings;
+use WP_UnitTestCase;
+
+/**
+ * The defaults and what is stored.
+ */
+class SettingsTest extends WP_UnitTestCase {
+
+	public function tear_down() {
+		delete_option( Settings::OPTION );
+		parent::tear_down();
+	}
+
+	public function test_the_defaults_are_weekly_on_email_off_and_the_admin_email() {
+		$this->assertTrue( Settings::get( 'weekly' ) );
+		$this->assertFalse( Settings::get( 'email' ) );
+		$this->assertSame( '', Settings::get( 'email_to' ) );
+		$this->assertSame( get_option( 'admin_email' ), Settings::email_to() );
+	}
+
+	public function test_saving_the_admin_email_stores_an_empty_address_so_a_change_is_followed() {
+		Settings::update(
+			array(
+				'weekly'   => false,
+				'email'    => true,
+				'email_to' => get_option( 'admin_email' ),
+			)
+		);
+		$this->assertSame( '', Settings::get( 'email_to' ) );
+		$this->assertFalse( Settings::get( 'weekly' ) );
+		$this->assertTrue( Settings::get( 'email' ) );
+
+		update_option( 'admin_email', 'new-owner@example.org' );
+		$this->assertSame( 'new-owner@example.org', Settings::email_to() );
+	}
+
+	public function test_another_address_is_stored_and_the_option_is_not_autoloaded() {
+		Settings::update( array( 'email_to' => 'links@example.org' ) );
+
+		$this->assertSame( 'links@example.org', Settings::email_to() );
+		$this->assertTrue( Settings::get( 'weekly' ), 'A key not given keeps its value.' );
+		$this->assertArrayNotHasKey( Settings::OPTION, wp_load_alloptions() );
+	}
+}
