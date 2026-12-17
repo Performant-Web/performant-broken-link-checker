@@ -47,6 +47,7 @@ final class Checker {
 				'code' => $result['code'],
 				'url'  => $next,
 			);
+			// The 6th hop is recorded but never requested, so final_url stays at the 5th hop.
 			if ( count( $redirects ) > self::MAX_REDIRECTS ) {
 				$result = self::failure( 'perflinks_redirects', 'Too many redirects.', $result['method'] );
 				break;
@@ -145,13 +146,45 @@ final class Checker {
 		if ( false !== wp_http_validate_url( $url ) ) {
 			return null;
 		}
-		// wp_http_validate_url() also fails when the name doesn't resolve: that is a DNS failure
-		// (cURL error 6), which Classifier reads as broken, not a refusal.
 		$host = trim( (string) ( $parts['host'] ?? '' ), '.' );
-		if ( '' !== $host && ! filter_var( $host, FILTER_VALIDATE_IP ) && gethostbyname( $host ) === $host ) {
-			return array( 'curl_6', 'Could not resolve host: ' . $host );
+		if ( '' === $host || filter_var( $host, FILTER_VALIDATE_IP ) ) {
+			return array( 'perflinks_refused', 'The address is private, reserved or not allowed.' );
 		}
-		return array( 'perflinks_refused', 'The address is private, reserved or not allowed.' );
+		// WordPress core resolves names with gethostbyname(), which only looks up IPv4. A name with
+		// only an AAAA record is therefore refused here too; the AAAA lookup below tells it apart
+		// from a name that doesn't resolve at all, so our own limit never makes a site Broken.
+		$ipv4     = gethostbyname( $host );
+		$has_aaaa = $ipv4 === $host && self::has_ipv6_record( $host );
+		return self::unresolved( $host, $ipv4, $has_aaaa );
+	}
+
+	/**
+	 * Which error to report when wp_http_validate_url() refused a name. Pure, so the choice is tested without DNS.
+	 *
+	 * @param string $host     The host name.
+	 * @param string $ipv4     What gethostbyname() returned: the name itself when it doesn't resolve.
+	 * @param bool   $has_aaaa Whether the name has an IPv6 record.
+	 * @return array{0: string, 1: string} Error code and message.
+	 */
+	public static function unresolved( string $host, string $ipv4, bool $has_aaaa ): array {
+		if ( $ipv4 !== $host ) {
+			return array( 'perflinks_refused', 'The address is private, reserved or not allowed.' );
+		}
+		if ( $has_aaaa ) {
+			return array( 'perflinks_ipv6_only', 'The site has only an IPv6 address.' );
+		}
+		return array( 'curl_6', 'Could not resolve host: ' . $host );
+	}
+
+	/**
+	 * Whether the name has at least one AAAA record. A failed lookup counts as none.
+	 *
+	 * @param string $host The host name.
+	 */
+	private static function has_ipv6_record( string $host ): bool {
+		// Silenced: dns_get_record() warns on a failed lookup, which is an answer here, not an error.
+		$records = @dns_get_record( $host, DNS_AAAA ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- A failed lookup is an answer here.
+		return is_array( $records ) && array() !== $records;
 	}
 
 	/**

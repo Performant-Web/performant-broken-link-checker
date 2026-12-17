@@ -140,7 +140,11 @@ class CheckerTest extends WP_UnitTestCase {
 	}
 
 	public function test_six_redirects_stop_with_perflinks_redirects() {
-		$this->responses = array( self::response( 302, array( 'location' => self::PUBLIC_URL ) ) );
+		$hops            = array_map( fn( $n ) => 'https://93.184.215.14/hop' . $n, range( 1, 6 ) );
+		$this->responses = array_map(
+			fn( $i ) => self::response( 302, array( 'location' => $hops[ $i ] ) ),
+			array_keys( $hops )
+		);
 
 		$result = Checker::check( self::PUBLIC_URL );
 
@@ -148,6 +152,8 @@ class CheckerTest extends WP_UnitTestCase {
 		$this->assertSame( 0, $result['code'] );
 		$this->assertCount( 6, $this->requests );
 		$this->assertCount( 6, $result['redirects'] );
+		// The 6th redirect is recorded but never requested, so the last URL requested is the 5th hop.
+		$this->assertSame( $hops[4], $result['final_url'] );
 	}
 
 	public function test_five_redirects_are_followed() {
@@ -249,6 +255,49 @@ class CheckerTest extends WP_UnitTestCase {
 		$this->assertSame( 'perflinks_refused', $result['error_code'] );
 		$this->assertSame( 'http://127.0.0.1/admin', $result['final_url'] );
 		$this->assertCount( 1, $result['redirects'] );
+	}
+
+	public function test_name_that_does_not_resolve_is_curl_6_and_makes_no_request() {
+		$this->responses = array( self::response( 200 ) );
+
+		$result = Checker::check( 'http://no-such-host.invalid/' );
+
+		$this->assertSame( array(), $this->requests );
+		$this->assertSame( 'curl_6', $result['error_code'] );
+	}
+
+	/**
+	 * A name that resolves to a private address is refused, not reported as a DNS failure.
+	 * localhost resolves to 127.0.0.1 through the system hosts file.
+	 */
+	public function test_name_that_resolves_to_a_private_address_is_refused() {
+		$this->responses = array( self::response( 200 ) );
+
+		$result = Checker::check( 'http://localhost/' );
+
+		$this->assertSame( array(), $this->requests );
+		$this->assertSame( 'perflinks_refused', $result['error_code'] );
+	}
+
+	/**
+	 * Tells a refused address, an IPv6-only name and a name that doesn't resolve apart (SPEC §5.1, §6 F3).
+	 *
+	 * @dataProvider unresolved_hosts
+	 *
+	 * @param string $ipv4     What gethostbyname() returned.
+	 * @param bool   $has_aaaa Whether the name has an IPv6 record.
+	 * @param string $code     The error code expected.
+	 */
+	public function test_unresolved_chooses_the_error_code( string $ipv4, bool $has_aaaa, string $code ) {
+		$this->assertSame( $code, Checker::unresolved( 'a.example', $ipv4, $has_aaaa )[0] );
+	}
+
+	public static function unresolved_hosts(): array {
+		return array(
+			'a private IPv4 address'       => array( '10.0.0.1', false, 'perflinks_refused' ),
+			'an IPv6-only name'            => array( 'a.example', true, 'perflinks_ipv6_only' ),
+			'a name that does not resolve' => array( 'a.example', false, 'curl_6' ),
+		);
 	}
 
 	public function test_get_body_is_capped_at_64_kb() {
