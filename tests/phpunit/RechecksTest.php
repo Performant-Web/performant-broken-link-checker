@@ -10,8 +10,10 @@ namespace Performant\BrokenLinkChecker\Tests;
 use Performant\BrokenLinkChecker\Jobs;
 use Performant\BrokenLinkChecker\Lifecycle;
 use Performant\BrokenLinkChecker\Links;
+use Performant\BrokenLinkChecker\Notifier;
 use Performant\BrokenLinkChecker\Rechecks;
 use Performant\BrokenLinkChecker\Scanner;
+use Performant\BrokenLinkChecker\Settings;
 use WP_UnitTestCase;
 
 /**
@@ -289,6 +291,41 @@ class RechecksTest extends WP_UnitTestCase {
 		$this->assertSame( 'broken', $this->row()['status'] );
 		$this->assertFalse( wp_next_scheduled( Rechecks::EVENT ) );
 		$this->assertSame( array( self::URL, self::URL, self::URL ), $this->requests );
+	}
+
+	public function test_the_turn_to_broken_adds_the_link_to_the_new_broken_list_once() {
+		delete_option( Notifier::OPTION );
+		// The job's end is a settle point: with the email on and wp_mail failing, the list stays to be read.
+		Settings::update( array( 'email' => true ) );
+		add_filter( 'pre_wp_mail', '__return_false' );
+		$this->codes[ self::URL ] = array( 404, 404, 404 );
+		$this->scan();
+		$this->fire( HOUR_IN_SECONDS );
+		$this->assertSame( array(), Notifier::list()['ids'], 'failed_twice is not broken yet.' );
+
+		$this->fire( DAY_IN_SECONDS );
+		$id = (int) $this->row()['id'];
+		$this->assertSame( array( $id ), Notifier::list()['ids'] );
+
+		Rechecks::record( $id, self::outcome( 'not_found', 404 ) );
+		$this->assertSame( array( $id ), Notifier::list()['ids'], 'Broken again is not new.' );
+		remove_filter( 'pre_wp_mail', '__return_false' );
+		delete_option( Notifier::OPTION );
+		delete_option( Settings::OPTION );
+	}
+
+	public function test_the_new_broken_list_stops_at_500_ids_and_counts_the_rest() {
+		delete_option( Notifier::OPTION );
+		for ( $id = 1; $id <= Notifier::MAX_IDS + 3; $id++ ) {
+			Notifier::add( $id );
+		}
+		Notifier::add( 1 );
+
+		$list = Notifier::list();
+		$this->assertCount( Notifier::MAX_IDS, $list['ids'] );
+		$this->assertSame( 3, $list['more'] );
+		$this->assertFalse( wp_load_alloptions()[ Notifier::OPTION ] ?? false, 'The list is not autoloaded.' );
+		delete_option( Notifier::OPTION );
 	}
 
 	public function test_a_link_that_fails_once_ends_ok_with_no_event_left() {
