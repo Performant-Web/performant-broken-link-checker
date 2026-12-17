@@ -35,4 +35,5 @@ if ( ! Performant\BrokenLinkChecker\Requirements::are_met( PHP_VERSION, get_blog
 require_once __DIR__ . '/src/Autoloader.php';
 Performant\BrokenLinkChecker\Autoloader::register( __DIR__ . '/src' );
 
+register_activation_hook( __FILE__, array( Performant\BrokenLinkChecker\Lifecycle::class, 'activate' ) );
 add_action( 'plugins_loaded', array( Performant\BrokenLinkChecker\Plugin::class, 'boot' ) );

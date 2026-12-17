@@ -49,3 +49,14 @@ require $perflinks_tests_dir . '/includes/bootstrap.php';
 
 // get_plugin_data() for the header tests.
 require_once ABSPATH . 'wp-admin/includes/plugin.php';
+
+/**
+ * Drop the plugin's tables on the current site. The test suite turns them into temporary tables,
+ * which live for the whole connection, so tests that install them drop them afterwards.
+ */
+function perflinks_drop_tables() {
+	global $wpdb;
+	foreach ( array( 'perflinks_links', 'perflinks_places' ) as $perflinks_table ) {
+		$wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}{$perflinks_table}" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.SchemaChange -- Test clean-up of our own tables.
+	}
+}

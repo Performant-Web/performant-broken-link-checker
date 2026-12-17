@@ -1,0 +1,305 @@
+<?php
+/**
+ * Data access for the links and places tables.
+ *
+ * @package Performant\BrokenLinkChecker
+ */
+
+namespace Performant\BrokenLinkChecker;
+
+// phpcs:disable WordPress.DB.DirectDatabaseQuery -- Our own tables; this class is the one place that queries them.
+// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- Only our table names and built placeholders are in the SQL; values go through prepare().
+
+/**
+ * The one class that reads and writes `perflinks_links` and `perflinks_places`, and knows their caps
+ * (SPEC §7, Decision 3). At a cap nothing new is written and nothing errors. When a table is missing,
+ * every method returns its empty value and logs nothing.
+ */
+final class Links {
+
+	public const MAX_LINKS  = 50000;
+	public const MAX_PLACES = 200000;
+
+	/**
+	 * Columns update_check() may write, with their formats.
+	 */
+	private const CHECK_FIELDS = array(
+		'status'       => '%s',
+		'http_code'    => '%d',
+		'reason'       => '%s',
+		'fail_count'   => '%d',
+		'first_failed' => '%s',
+		'last_checked' => '%s',
+		'next_check'   => '%s',
+		'final_url'    => '%s',
+		'ignored'      => '%d',
+	);
+
+	/**
+	 * Rows in each table, counted once per instance and kept up to date by our own writes.
+	 *
+	 * @var array<string, int>
+	 */
+	private array $row_counts = array();
+
+	/**
+	 * Store the URLs not stored yet and return every URL's id. New URLs past the links cap are refused.
+	 *
+	 * @param string[] $urls Normalised URLs.
+	 * @return array<string, int> URL => id, for the URLs that are stored.
+	 */
+	public function upsert_many( array $urls ): array {
+		$by_hash = array();
+		foreach ( $urls as $url ) {
+			$url = trim( (string) $url );
+			if ( '' !== $url ) {
+				$by_hash[ sha1( $url ) ] = $url;
+			}
+		}
+		if ( ! $by_hash ) {
+			return array();
+		}
+		if ( $this->count_rows( 'links' ) + count( $by_hash ) <= $this->max( 'links' ) ) {
+			$this->insert_links( $by_hash );
+			return $this->ids_for( $by_hash );
+		}
+		// Near the cap: only as many new URLs as still fit.
+		$ids     = $this->ids_for( $by_hash );
+		$missing = array_diff_key( $by_hash, array_flip( array_map( 'sha1', array_keys( $ids ) ) ) );
+		$room    = max( 0, $this->max( 'links' ) - $this->count_rows( 'links' ) );
+		$fitting = array_slice( $missing, 0, $room, true );
+		if ( $fitting ) {
+			$this->insert_links( $fitting );
+			$ids += $this->ids_for( $fitting );
+		}
+		return $ids;
+	}
+
+	/**
+	 * Replace every place of one object (a post's content, a menu item) with these. Past the places cap, the rest are dropped.
+	 *
+	 * @param string                                                             $object_type `post` or `menu_item`.
+	 * @param int                                                                $object_id   The object's id.
+	 * @param array<int, array{link_id: int, field: string, link_text?: string}> $places      The object's places.
+	 */
+	public function replace_places( string $object_type, int $object_id, array $places ): void {
+		global $wpdb;
+		$deleted = $this->quietly(
+			fn() => $wpdb->delete(
+				Lifecycle::places_table(),
+				array(
+					'object_type' => $object_type,
+					'object_id'   => $object_id,
+				),
+				array( '%s', '%d' )
+			)
+		);
+		if ( false === $deleted ) {
+			return;
+		}
+		if ( isset( $this->row_counts['places'] ) ) {
+			$this->row_counts['places'] -= (int) $deleted;
+		}
+		$room   = max( 0, $this->max( 'places' ) - $this->count_rows( 'places' ) );
+		$places = array_slice( $places, 0, $room );
+		if ( ! $places ) {
+			return;
+		}
+		$rows   = array();
+		$values = array();
+		foreach ( $places as $place ) {
+			$rows[] = '(%d, %s, %d, %s, %s)';
+			array_push( $values, (int) $place['link_id'], substr( $object_type, 0, 20 ), $object_id, substr( (string) $place['field'], 0, 40 ), mb_substr( (string) ( $place['link_text'] ?? '' ), 0, 200 ) );
+		}
+		$sql                         = 'INSERT INTO %i (link_id, object_type, object_id, field, link_text) VALUES ' . implode( ', ', $rows );
+		$inserted                    = $this->quietly( fn() => $wpdb->query( $wpdb->prepare( $sql, Lifecycle::places_table(), ...$values ) ) ); // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $sql is fixed text and placeholders built above.
+		$this->row_counts['places'] += (int) $inserted;
+	}
+
+	/**
+	 * One link row.
+	 *
+	 * @param int $id Link id.
+	 * @return array<string, mixed> The row, or an empty array.
+	 */
+	public function get( int $id ): array {
+		global $wpdb;
+		$row = $this->quietly( fn() => $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM %i WHERE id = %d', Lifecycle::links_table(), $id ), ARRAY_A ) );
+		return is_array( $row ) ? $row : array();
+	}
+
+	/**
+	 * Write a check's result to a link. Unknown fields are ignored.
+	 *
+	 * @param int                  $id     Link id.
+	 * @param array<string, mixed> $fields Columns from CHECK_FIELDS; times in UTC (`Y-m-d H:i:s`), or null.
+	 * @return int Rows updated (0 or 1).
+	 */
+	public function update_check( int $id, array $fields ): int {
+		global $wpdb;
+		$fields = array_intersect_key( $fields, self::CHECK_FIELDS );
+		if ( ! $fields ) {
+			return 0;
+		}
+		$formats = array();
+		foreach ( array_keys( $fields ) as $column ) {
+			$formats[] = self::CHECK_FIELDS[ $column ];
+		}
+		$updated = $this->quietly( fn() => $wpdb->update( Lifecycle::links_table(), $fields, array( 'id' => $id ), $formats, array( '%d' ) ) );
+		return (int) $updated;
+	}
+
+	/**
+	 * Links due for a check: not ignored, next_check at or before $now; by next_check, then id.
+	 *
+	 * @param int    $limit At most this many rows.
+	 * @param string $now   UTC time, `Y-m-d H:i:s`.
+	 * @return array<int, array<string, mixed>>
+	 */
+	public function due( int $limit, string $now ): array {
+		global $wpdb;
+		$rows = $this->quietly(
+			fn() => $wpdb->get_results(
+				$wpdb->prepare( 'SELECT * FROM %i WHERE next_check <= %s AND ignored = 0 ORDER BY next_check ASC, id ASC LIMIT %d', Lifecycle::links_table(), $now, max( 0, $limit ) ),
+				ARRAY_A
+			)
+		);
+		return is_array( $rows ) ? $rows : array();
+	}
+
+	/**
+	 * Rows per status, for the tabs and the status line.
+	 *
+	 * @return array<string, int> Status => rows; statuses with no rows are absent.
+	 */
+	public function counts(): array {
+		global $wpdb;
+		$rows   = $this->quietly( fn() => $wpdb->get_results( $wpdb->prepare( 'SELECT status, COUNT(*) AS n FROM %i GROUP BY status', Lifecycle::links_table() ), ARRAY_A ) );
+		$counts = array();
+		foreach ( is_array( $rows ) ? $rows : array() as $row ) {
+			$counts[ (string) $row['status'] ] = (int) $row['n'];
+		}
+		return $counts;
+	}
+
+	/**
+	 * Delete links that no place points to.
+	 *
+	 * @return int Links deleted.
+	 */
+	public function delete_orphans(): int {
+		global $wpdb;
+		$deleted = (int) $this->quietly( fn() => $wpdb->query( $wpdb->prepare( 'DELETE l FROM %i l LEFT JOIN %i p ON p.link_id = l.id WHERE p.id IS NULL', Lifecycle::links_table(), Lifecycle::places_table() ) ) );
+		if ( isset( $this->row_counts['links'] ) ) {
+			$this->row_counts['links'] -= $deleted;
+		}
+		return $deleted;
+	}
+
+	/**
+	 * Which caps are reached.
+	 *
+	 * @return string[] `links`, `places`, both or neither.
+	 */
+	public function at_cap(): array {
+		return array_values(
+			array_filter(
+				array( 'links', 'places' ),
+				fn( string $table ): bool => $this->count_rows( $table ) >= $this->max( $table )
+			)
+		);
+	}
+
+	/**
+	 * Insert these links in one statement; existing ones are left as they are.
+	 *
+	 * @param array<string, string> $by_hash sha1 => URL.
+	 */
+	private function insert_links( array $by_hash ): void {
+		global $wpdb;
+		$home   = strtolower( (string) wp_parse_url( home_url(), PHP_URL_HOST ) );
+		$rows   = array();
+		$values = array();
+		foreach ( $by_hash as $hash => $url ) {
+			$host   = strtolower( (string) wp_parse_url( $url, PHP_URL_HOST ) );
+			$rows[] = '(%s, %s, %s, %s)';
+			array_push( $values, $hash, $url, substr( $host, 0, 191 ), ( '' === $host || $home === $host ) ? 'internal' : 'external' );
+		}
+		$sql                        = 'INSERT IGNORE INTO %i (url_hash, url, host, kind) VALUES ' . implode( ', ', $rows );
+		$inserted                   = $this->quietly( fn() => $wpdb->query( $wpdb->prepare( $sql, Lifecycle::links_table(), ...$values ) ) ); // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $sql is fixed text and placeholders built above.
+		$this->row_counts['links'] += (int) $inserted;
+	}
+
+	/**
+	 * The stored ids for these URLs, in one query.
+	 *
+	 * @param array<string, string> $by_hash sha1 => URL.
+	 * @return array<string, int> URL => id.
+	 */
+	private function ids_for( array $by_hash ): array {
+		global $wpdb;
+		$placeholders = implode( ', ', array_fill( 0, count( $by_hash ), '%s' ) );
+		$sql          = "SELECT id, url_hash FROM %i WHERE url_hash IN ({$placeholders})";
+		$rows         = $this->quietly( fn() => $wpdb->get_results( $wpdb->prepare( $sql, Lifecycle::links_table(), ...array_keys( $by_hash ) ), ARRAY_A ) ); // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $sql is fixed text and placeholders built above.
+		$by_id        = array_column( is_array( $rows ) ? $rows : array(), 'id', 'url_hash' );
+		$ids          = array();
+		// In the order the URLs were given.
+		foreach ( $by_hash as $hash => $url ) {
+			if ( isset( $by_id[ $hash ] ) ) {
+				$ids[ $url ] = (int) $by_id[ $hash ];
+			}
+		}
+		return $ids;
+	}
+
+	/**
+	 * Rows in a table, counted on first use.
+	 *
+	 * @param string $table `links` or `places`.
+	 */
+	private function count_rows( string $table ): int {
+		global $wpdb;
+		if ( ! isset( $this->row_counts[ $table ] ) ) {
+			$name                       = 'links' === $table ? Lifecycle::links_table() : Lifecycle::places_table();
+			$this->row_counts[ $table ] = (int) $this->quietly( fn() => $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM %i', $name ) ) );
+		}
+		return $this->row_counts[ $table ];
+	}
+
+	/**
+	 * A table's cap, after its filter.
+	 *
+	 * @param string $table `links` or `places`.
+	 */
+	private function max( string $table ): int {
+		if ( 'links' === $table ) {
+			/**
+			 * The most links stored (SPEC §7 Caps).
+			 *
+			 * @param int $max Default 50,000.
+			 */
+			return (int) apply_filters( 'perflinks_max_links', self::MAX_LINKS );
+		}
+		/**
+		 * The most places stored (SPEC §7 Caps).
+		 *
+		 * @param int $max Default 200,000.
+		 */
+		return (int) apply_filters( 'perflinks_max_places', self::MAX_PLACES );
+	}
+
+	/**
+	 * Run a query with errors suppressed, so a missing table logs nothing; false when it failed.
+	 *
+	 * @param callable $query The query.
+	 * @return mixed The query's result, or false.
+	 */
+	private function quietly( callable $query ): mixed {
+		global $wpdb;
+		$suppress = $wpdb->suppress_errors( true );
+		$result   = $query();
+		$failed   = '' !== $wpdb->last_error;
+		$wpdb->suppress_errors( $suppress );
+		return $failed ? false : $result;
+	}
+}
