@@ -191,6 +191,7 @@ class ScannerTest extends WP_UnitTestCase {
 
 	public function test_a_batch_that_throws_resumes_from_the_last_saved_id() {
 		$urls                          = $this->post_with_hosts( 30 );
+		$this->codes[ $urls[25] ]      = 404;
 		$this->throw_once[ $urls[26] ] = true;
 
 		Scanner::start();
@@ -201,6 +202,40 @@ class ScannerTest extends WP_UnitTestCase {
 		$this->assertSame( 30, count( array_unique( $requested ) ) );
 		$this->assertSame( 30, Scanner::status()['done'] );
 		$this->assertSame( 'Batch failed.', Scanner::status()['last_error'] );
+		// The 404 was checked before the batch threw; the replay must not count it again.
+		$missing = $this->link( $urls[25] );
+		$this->assertSame( 1, array_count_values( $requested )[ $urls[25] ] );
+		$this->assertSame( 1, (int) $missing['fail_count'] );
+		$this->assertSame( 'failed_once', $missing['status'] );
+		$this->assertSame( strtotime( $missing['first_failed'] . ' UTC' ) + HOUR_IN_SECONDS, strtotime( $missing['next_check'] . ' UTC' ) );
+	}
+
+	public function test_a_link_checked_before_this_scan_started_is_checked_again() {
+		$urls = $this->post_with_hosts( 1 );
+		Scanner::start();
+		$this->find_links();
+		$this->link_checked_at( $urls[0], '2020-01-01 00:00:00' );
+
+		$this->run_scan();
+
+		$this->assertSame( array( $urls[0] ), array_column( $this->requests, 'url' ) );
+		$this->assertSame( 1, Scanner::status()['done'] );
+	}
+
+	public function test_a_state_without_since_checks_every_link_as_before() {
+		$urls = $this->post_with_hosts( 2 );
+		Scanner::start();
+		$this->find_links();
+		// Checked after the scan started, so the scan would skip it; a state from before 'since' existed must not.
+		$this->link_checked_at( $urls[0], gmdate( 'Y-m-d H:i:s' ) );
+		$state = Jobs::state( Scanner::JOB );
+		unset( $state['since'] );
+		Jobs::cancel( Scanner::JOB );
+		$this->assertTrue( Jobs::start( Scanner::JOB, $state ) );
+
+		$this->run_scan();
+
+		$this->assertSame( $urls, array_column( $this->requests, 'url' ) );
 	}
 
 	public function test_missing_tables_refuse_to_start_with_a_reason() {
@@ -251,6 +286,24 @@ class ScannerTest extends WP_UnitTestCase {
 		self::factory()->post->create( array( 'post_content' => $html ) );
 		$this->forget_everything_found();
 		return $urls;
+	}
+
+	/**
+	 * Runs the scan's finding batches only, so the links exist and nothing is checked yet.
+	 */
+	private function find_links(): void {
+		do_action( 'perflinks_job_scan' );
+		do_action( 'perflinks_job_scan' );
+	}
+
+	/**
+	 * Set a stored link's last_checked, as if an earlier scan had checked it then.
+	 *
+	 * @param string $url   The URL.
+	 * @param string $stamp UTC Y-m-d H:i:s.
+	 */
+	private function link_checked_at( string $url, string $stamp ): void {
+		( new Links() )->update_check( (int) $this->link( $url )['id'], array( 'last_checked' => $stamp ) );
 	}
 
 	/**
