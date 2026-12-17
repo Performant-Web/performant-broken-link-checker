@@ -8,7 +8,7 @@ const PLUGIN = 'performant-broken-link-checker/performant-broken-link-checker';
 
 type Entry = { key: string; label: string };
 
-const OURS: Entry[] = [];
+const OURS: Entry[] = [ { key: 'tools.php → tools.php?page=performant-broken-link-checker', label: 'Broken Links' } ];
 
 async function menuSnapshot( page: Page ): Promise< Entry[] > {
 	await page.goto( '/wp-admin/index.php' );

@@ -187,6 +187,20 @@ class LinksTest extends WP_UnitTestCase {
 		);
 	}
 
+	public function test_counts_leave_out_ignored_rows() {
+		$ids = array_values( $this->links->upsert_many( array( 'https://example.com/1', 'https://example.com/2' ) ) );
+		$this->links->update_check( $ids[0], array( 'status' => 'broken' ) );
+		$this->links->update_check(
+			$ids[1],
+			array(
+				'status'  => 'broken',
+				'ignored' => 1,
+			)
+		);
+
+		$this->assertSame( array( 'broken' => 1 ), $this->links->counts() );
+	}
+
 	public function test_with_the_tables_dropped_every_method_returns_its_empty_value() {
 		perflinks_drop_tables();
 		$links = new Links();
@@ -200,6 +214,14 @@ class LinksTest extends WP_UnitTestCase {
 		$this->assertSame( array(), $links->due( 10, '2026-01-01 00:00:00' ) );
 		$this->assertNull( $links->next_due() );
 		$this->assertSame( array(), $links->counts() );
+		$this->assertSame(
+			array(
+				'rows'  => array(),
+				'total' => 0,
+			),
+			$links->page( array(), 50, 0 )
+		);
+		$this->assertSame( array(), $links->places_for( array( 1 ) ) );
 		$this->assertSame( 0, $links->delete_orphans() );
 		$this->assertSame( array(), $links->at_cap() );
 	}

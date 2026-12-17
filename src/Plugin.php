@@ -32,6 +32,7 @@ final class Plugin {
 		Places::register();
 		Scanner::register();
 		Rechecks::register();
+		Admin\LinksScreen::register();
 
 		/**
 		 * Fires once the plugin has booted.
