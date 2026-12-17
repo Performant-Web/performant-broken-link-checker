@@ -19,6 +19,6 @@ The shared end-to-end tests every Performant plugin runs. They encode the factor
 
 The specs "with the first screen" are in the pilot plugins, ready to copy: [Activity Log's `tests/e2e/org/`](https://github.com/Performant-Web/performant-activity-log/tree/main/tests/e2e/org).
 
-The test-only fixtures in `tests/e2e/fixtures/` are copied into the tests site's `mu-plugins` by the spec that needs them, and removed after it. `no-outbound.spec.ts`, `autoload.spec.ts` and `lifecycle.spec.ts` share the main flow in `tests/e2e/utils/main-flow.ts`.
+The test-only fixtures in `tests/e2e/fixtures/` are copied into the tests site's `mu-plugins` by the spec that needs them, and removed after it. The exception is `link-lab.php` (SPEC §9): global setup installs it for the whole run, and its teardown removes it. `no-outbound.spec.ts`, `autoload.spec.ts` and `lifecycle.spec.ts` share the main flow in `tests/e2e/utils/main-flow.ts`.
 
 Run it with the rest of the e2e suite: `bin/check --full`.
