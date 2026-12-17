@@ -234,6 +234,44 @@ class LinkActionsTest extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A row-only action (Edit URL, Update to final) must not run on a bulk-shaped request, even with a good bulk nonce.
+	 */
+	public function test_a_row_action_on_a_bulk_shaped_request_gets_403_and_changes_nothing() {
+		$one        = $this->post_with( self::OLD );
+		$two        = $this->post_with( 'https://example.com/other' );
+		$ids        = array( (string) $this->id( self::OLD ), (string) $this->id( 'https://example.com/other' ) );
+		$before_one = get_post_field( 'post_content', $one );
+		$before_two = get_post_field( 'post_content', $two );
+		$bulk       = wp_create_nonce( LinkActions::BULK_NONCE );
+
+		$this->assertSame(
+			403,
+			$this->call(
+				array(
+					'action'                => 'edit',
+					'link'                  => $ids,
+					'new_url'               => 'https://example.com/new',
+					'perflinks_confirm'     => '1',
+					LinkActions::BULK_FIELD => $bulk,
+				)
+			)
+		);
+		$this->assertSame(
+			403,
+			$this->call(
+				array(
+					'action'                => 'update_final',
+					'link'                  => array( $ids[0] ),
+					LinkActions::BULK_FIELD => $bulk,
+				)
+			)
+		);
+
+		$this->assertSame( $before_one, get_post_field( 'post_content', $one ) );
+		$this->assertSame( $before_two, get_post_field( 'post_content', $two ) );
+	}
+
+	/**
 	 * Throw the redirect's address instead of sending it, so the handler stops before exit.
 	 *
 	 * @param string $location The address.
