@@ -79,6 +79,40 @@ export function outboundRequests(): OutboundRequest[] {
 	return lines.split( '\n' ).filter( ( line ) => line.trim() ).map( ( line ) => JSON.parse( line ) as OutboundRequest );
 }
 
+/**
+ * Test-only mail logger (tests/e2e/fixtures/mail-logger.php, QUALITY §3, #63): `on` copies it into
+ * the tests site's mu-plugins with an empty log, `off` removes it and its log.
+ */
+export function mailLogger( action: 'on' | 'off' ): void {
+	testsCli(
+		action === 'on'
+			? 'mkdir -p wp-content/mu-plugins && cp wp-content/plugins/performant-broken-link-checker/tests/e2e/fixtures/mail-logger.php wp-content/mu-plugins/perflinks-mail.php && rm -f wp-content/perflinks-mail.jsonl'
+			: 'rm -f wp-content/mu-plugins/perflinks-mail.php wp-content/perflinks-mail.jsonl'
+	);
+}
+
+export type MailCall = { subject: string; recipients: number; callers: string[] };
+
+/** The wp_mail() calls the logger has seen so far, then emptied. */
+export function mailCalls(): MailCall[] {
+	const lines = testsCli( 'cat wp-content/perflinks-mail.jsonl 2>/dev/null || true; rm -f wp-content/perflinks-mail.jsonl' );
+	return lines.split( '\n' ).filter( ( line ) => line.trim() ).map( ( line ) => JSON.parse( line ) as MailCall );
+}
+
+/**
+ * The site language: `de_DE` with a test-only German translation of our domain
+ * (tests/e2e/fixtures/performant-broken-link-checker-de_DE.l10n.php), or back to English with the file removed.
+ */
+export function siteLanguage( locale: 'de_DE' | 'en_US' ): void {
+	// WordPress accepts a site language only if core has a translation file for it: the same file stands in.
+	const fixture = 'wp-content/plugins/performant-broken-link-checker/tests/e2e/fixtures/performant-broken-link-checker-de_DE.l10n.php';
+	testsCli(
+		locale === 'de_DE'
+			? `mkdir -p wp-content/languages/plugins && cp ${ fixture } wp-content/languages/plugins/ && cp ${ fixture } wp-content/languages/de_DE.l10n.php && wp option update WPLANG de_DE`
+			: "wp option update WPLANG '' && rm -f wp-content/languages/plugins/performant-broken-link-checker-de_DE.l10n.php wp-content/languages/de_DE.l10n.php"
+	);
+}
+
 /** Run every cron event that is due, as WP-Cron would. */
 export function runDueCron(): void {
 	testsCli( 'wp cron event run --due-now' );
