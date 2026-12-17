@@ -28,6 +28,11 @@ final class LinkActions {
 	private const ACTIONS = array( 'edit', 'unlink', 'update_final', 'recheck', 'not_broken' );
 
 	/**
+	 * The actions the bulk dropdown offers; any other action takes one row, with its own nonce.
+	 */
+	private const BULK_ACTIONS = array( 'recheck', 'unlink', 'not_broken' );
+
+	/**
 	 * The arguments that bring the user back to the same tab, search and page.
 	 */
 	private const KEEP = array( 'status', 's', 'link_type', 'paged' );
@@ -229,7 +234,10 @@ final class LinkActions {
 		// phpcs:enable WordPress.Security.NonceVerification.Recommended
 		$action = self::is_bulk() ? self::BULK_NONCE : 'perflinks_link_' . (int) ( $ids[0] ?? 0 );
 		$open   = in_array( self::action(), array( 'edit', 'unlink' ), true ) && ! self::is_bulk() && ! isset( $_POST['perflinks_confirm'] ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Showing a page changes nothing; its form carries the nonce.
-		if ( ! current_user_can( LinksScreen::capability() ) || ( ! $open && ! wp_verify_nonce( $nonce, $action ) ) ) {
+
+		// A row action never takes a bulk request, so a bulk nonce cannot reach its first id.
+		$row_on_bulk = self::is_bulk() && ! in_array( self::action(), self::BULK_ACTIONS, true );
+		if ( $row_on_bulk || ! current_user_can( LinksScreen::capability() ) || ( ! $open && ! wp_verify_nonce( $nonce, $action ) ) ) {
 			wp_die( esc_html__( 'Sorry, you are not allowed to do that.', 'performant-broken-link-checker' ), 403 );
 		}
 		if ( ! $ids ) {
