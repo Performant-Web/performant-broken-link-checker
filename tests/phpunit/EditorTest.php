@@ -1,0 +1,243 @@
+<?php
+/**
+ * Edit a link's URL, unlink it or update it to its final URL, with a revision (SPEC §6 F5, Must never 3).
+ *
+ * @package Performant\BrokenLinkChecker
+ */
+
+namespace Performant\BrokenLinkChecker\Tests;
+
+use Performant\BrokenLinkChecker\Editor;
+use Performant\BrokenLinkChecker\Links;
+use WP_UnitTestCase;
+
+/**
+ * Covers Editor.
+ */
+class EditorTest extends WP_UnitTestCase {
+
+	private const OLD = 'https://example.com/old';
+	private const NEW = 'https://example.com/new';
+
+	private const BLOCKS = "<!-- wp:paragraph -->\n<p>Read <a href=\"https://example.com/old\" class=\"x\">the <strong>old</strong> page</a> and <a href=\"https://example.com/other\">other</a>.</p>\n<!-- /wp:paragraph -->\n\n<!-- wp:image {\"sizeSlug\":\"large\"} -->\n<figure class=\"wp-block-image size-large\"><img src=\"https://example.com/old\" alt=\"Old\"/></figure>\n<!-- /wp:image -->";
+
+	private const CLASSIC = '<p>Classic <a href="https://example.com/old">old link</a> here.</p>';
+
+	public function set_up() {
+		parent::set_up();
+		perflinks_install_real_tables( $this );
+		$admin = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		if ( is_multisite() ) {
+			grant_super_admin( $admin );
+		}
+		wp_set_current_user( $admin );
+	}
+
+	public function tear_down() {
+		parent::tear_down();
+		perflinks_drop_tables();
+	}
+
+	public function test_replace_url_changes_every_post_with_the_link_and_no_other() {
+		$blocks  = self::factory()->post->create( array( 'post_content' => self::BLOCKS ) );
+		$classic = self::factory()->post->create( array( 'post_content' => self::CLASSIC ) );
+		$other   = self::factory()->post->create( array( 'post_content' => '<a href="https://example.com/other">other</a>' ) );
+		$before  = get_post_field( 'post_content', $other );
+
+		$result = Editor::replace_url( $this->link_id( self::OLD ), ' ' . self::NEW . ' ' );
+
+		$this->assertEqualsCanonicalizing( array( $blocks, $classic ), $result['changed'] );
+		$this->assertSame( array(), $result['skipped'] );
+		$content = get_post_field( 'post_content', $blocks );
+		$this->assertStringNotContainsString( self::OLD, $content );
+		$this->assertStringContainsString( '<a href="' . self::NEW . '" class="x">', $content );
+		$this->assertStringContainsString( '<img src="' . self::NEW . '"', $content );
+		$this->assertStringContainsString( 'href="https://example.com/other"', $content );
+		$this->assertStringContainsString( '<a href="' . self::NEW . '">old link</a>', get_post_field( 'post_content', $classic ) );
+		$this->assertSame( $before, get_post_field( 'post_content', $other ) );
+		$this->assertSame( array( $blocks, $classic ), $this->place_post_ids( self::NEW ), 'Places follow the new URL.' );
+		$this->assertSame( 0, $this->stored_id( self::OLD ), 'The old link, with no place left, is deleted.' );
+	}
+
+	public function test_blocks_stay_the_same_and_a_revision_keeps_the_content_before_the_edit() {
+		$post_id = self::factory()->post->create( array( 'post_content' => self::BLOCKS ) );
+		$before  = get_post_field( 'post_content', $post_id );
+
+		Editor::replace_url( $this->link_id( self::OLD ), self::NEW );
+
+		$this->assertSame( $this->block_names( $before ), $this->block_names( get_post_field( 'post_content', $post_id ) ) );
+		$this->assertContains( $before, wp_list_pluck( wp_get_post_revisions( $post_id ), 'post_content' ) );
+	}
+
+	public function test_unlink_keeps_the_text_and_its_markup_and_removes_only_the_matching_anchor() {
+		$post_id = self::factory()->post->create( array( 'post_content' => self::BLOCKS ) );
+		$before  = get_post_field( 'post_content', $post_id );
+
+		$result = Editor::unlink( $this->link_id( self::OLD ) );
+
+		$this->assertSame( array( $post_id ), $result['changed'] );
+		$content = get_post_field( 'post_content', $post_id );
+		$this->assertStringContainsString( '<p>Read the <strong>old</strong> page and <a href="https://example.com/other">other</a>.</p>', $content );
+		$this->assertStringContainsString( '<img src="' . self::OLD . '"', $content, 'Images are not unlinked.' );
+		$this->assertSame( $this->block_names( $before ), $this->block_names( $content ) );
+		$this->assertContains( $before, wp_list_pluck( wp_get_post_revisions( $post_id ), 'post_content' ) );
+	}
+
+	public function test_unlink_skips_a_post_where_only_an_image_has_the_url() {
+		$post_id = self::factory()->post->create( array( 'post_content' => '<img src="https://example.com/old" alt="">' ) );
+
+		$result = Editor::unlink( $this->link_id( self::OLD ) );
+
+		$this->assertSame( array(), $result['changed'] );
+		$this->assertSame( array( $post_id => "Images can't be unlinked; edit the URL instead." ), $result['skipped'] );
+	}
+
+	public function test_a_relative_href_matches_its_absolute_stored_url() {
+		$post_id = self::factory()->post->create( array( 'post_content' => '<a href="/target/">Target</a>' ) );
+
+		$result = Editor::replace_url( $this->link_id( home_url( '/target/' ) ), '/moved/' );
+
+		$this->assertSame( array( $post_id ), $result['changed'] );
+		$this->assertSame( '<a href="/moved/">Target</a>', get_post_field( 'post_content', $post_id ) );
+	}
+
+	public function test_update_to_final_writes_the_final_url() {
+		$post_id = self::factory()->post->create( array( 'post_content' => self::CLASSIC ) );
+		$link_id = $this->link_id( self::OLD );
+		( new Links() )->update_check(
+			$link_id,
+			array(
+				'status'    => 'redirected',
+				'final_url' => self::NEW,
+			)
+		);
+
+		$result = Editor::update_to_final( $link_id );
+
+		$this->assertSame( array( $post_id ), $result['changed'] );
+		$this->assertStringContainsString( 'href="' . self::NEW . '"', get_post_field( 'post_content', $post_id ) );
+	}
+
+	public function test_update_to_final_throws_on_a_link_that_is_not_redirected() {
+		self::factory()->post->create( array( 'post_content' => self::CLASSIC ) );
+
+		$this->expectException( \InvalidArgumentException::class );
+		$this->expectExceptionMessage( 'This link has no permanent redirect to follow.' );
+		Editor::update_to_final( $this->link_id( self::OLD ) );
+	}
+
+	public function test_posts_are_skipped_with_their_reasons() {
+		$kept    = self::factory()->post->create( array( 'post_content' => self::CLASSIC ) );
+		$link_id = $this->link_id( self::OLD );
+		$theirs  = self::factory()->post->create(
+			array(
+				'post_content' => self::CLASSIC,
+				'post_author'  => self::factory()->user->create( array( 'role' => 'editor' ) ),
+			)
+		);
+		$gone    = self::factory()->post->create( array( 'post_content' => self::CLASSIC ) );
+		// The content changes without a save hook: the stored place is now out of date.
+		global $wpdb;
+		$wpdb->update( $wpdb->posts, array( 'post_content' => '<p>No link.</p>' ), array( 'ID' => $gone ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Simulates content changed behind the save hook.
+		clean_post_cache( $gone );
+
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'author' ) ) );
+		$no_permission = Editor::replace_url( $link_id, self::NEW );
+		$this->assertSame( array(), $no_permission['changed'] );
+		$this->assertArrayHasKey( $theirs, $no_permission['skipped'] );
+
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		if ( is_multisite() ) {
+			grant_super_admin( get_current_user_id() );
+		}
+		add_filter( 'wp_revisions_to_keep', '__return_zero' );
+		$no_revisions = Editor::replace_url( $link_id, self::NEW );
+		$this->assertSame( 'This post keeps no revisions, so it was not changed.', $no_revisions['skipped'][ $kept ] );
+		$this->assertSame( self::CLASSIC, get_post_field( 'post_content', $kept ) );
+		remove_filter( 'wp_revisions_to_keep', '__return_zero' );
+
+		$result = Editor::replace_url( $link_id, self::NEW );
+		$this->assertEqualsCanonicalizing( array( $kept, $theirs ), $result['changed'] );
+		$this->assertSame( array( $gone => 'The link is no longer in this post.' ), $result['skipped'] );
+	}
+
+	public function test_an_unsafe_new_url_throws() {
+		self::factory()->post->create( array( 'post_content' => self::CLASSIC ) );
+
+		$this->expectException( \InvalidArgumentException::class );
+		$this->expectExceptionMessage( 'Enter a web address starting with http:// or https://.' );
+		Editor::replace_url( $this->link_id( self::OLD ), 'javascript:alert(1)' );
+	}
+
+	public function test_an_unknown_link_throws() {
+		$this->expectException( \InvalidArgumentException::class );
+		$this->expectExceptionMessage( 'Link not found.' );
+		Editor::unlink( 999999 );
+	}
+
+	public function test_a_menu_item_place_is_never_changed() {
+		$menu_id = wp_create_nav_menu( 'Main' );
+		$item    = wp_update_nav_menu_item(
+			$menu_id,
+			0,
+			array(
+				'menu-item-type'   => 'custom',
+				'menu-item-title'  => 'Old',
+				'menu-item-url'    => self::OLD,
+				'menu-item-status' => 'publish',
+			)
+		);
+		$post_id = self::factory()->post->create( array( 'post_content' => self::CLASSIC ) );
+
+		$result = Editor::replace_url( $this->link_id( self::OLD ), self::NEW );
+
+		$this->assertSame( array( $post_id ), $result['changed'] );
+		$this->assertArrayNotHasKey( $item, $result['skipped'] );
+		$this->assertSame( self::OLD, get_post_meta( $item, '_menu_item_url', true ) );
+	}
+
+	/**
+	 * The stored id of a URL that a post already holds.
+	 *
+	 * @param string $url A normalised URL.
+	 */
+	private function link_id( string $url ): int {
+		$id = $this->stored_id( $url );
+		$this->assertGreaterThan( 0, $id, "No link stored for {$url}." );
+		return $id;
+	}
+
+	/**
+	 * The id stored for a URL, or 0.
+	 *
+	 * @param string $url A normalised URL.
+	 */
+	private function stored_id( string $url ): int {
+		global $wpdb;
+		return (int) $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM %i WHERE url_hash = %s', $wpdb->prefix . 'perflinks_links', sha1( $url ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Test inspection of our own table.
+	}
+
+	/**
+	 * The posts that have a place for a URL, by id.
+	 *
+	 * @param string $url A normalised URL.
+	 * @return int[]
+	 */
+	private function place_post_ids( string $url ): array {
+		$id     = $this->stored_id( $url );
+		$places = ( new Links() )->places_for( array( $id ) )[ $id ] ?? array();
+		$ids    = array_map( 'intval', array_unique( array_column( $places, 'object_id' ) ) );
+		sort( $ids );
+		return array_values( $ids );
+	}
+
+	/**
+	 * The names of a content's blocks, non-empty ones only.
+	 *
+	 * @param string $content Post content.
+	 * @return string[]
+	 */
+	private function block_names( string $content ): array {
+		return array_values( array_filter( wp_list_pluck( parse_blocks( $content ), 'blockName' ) ) );
+	}
+}

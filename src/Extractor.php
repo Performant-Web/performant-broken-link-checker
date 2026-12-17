@@ -108,13 +108,14 @@ final class Extractor {
 	}
 
 	/**
-	 * The normalised URL for an href or src value, or null when it is not one we check.
+	 * The normalised URL for an href or src value, or null when it is not one we check. Editor matches
+	 * content against stored URLs with this, so a link is found exactly as it was stored.
 	 *
 	 * @param string|true|null $value The attribute value.
 	 * @param string           $base_url The post's permalink.
 	 * @return string|null
 	 */
-	private static function url_from_attribute( $value, string $base_url ): ?string {
+	public static function url_from_attribute( $value, string $base_url ): ?string {
 		if ( ! is_string( $value ) ) {
 			return null;
 		}
