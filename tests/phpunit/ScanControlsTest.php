@@ -188,6 +188,23 @@ class ScanControlsTest extends WP_UnitTestCase {
 		$this->assertLessThan( strpos( $html, 'Scan automatically every week' ), strpos( $html, 'Scan now' ) );
 	}
 
+	public function test_keep_data_renders_after_the_address_unticked_by_default() {
+		$html = $this->controls();
+
+		$this->assertMatchesRegularExpression( '/<label><input type="checkbox" name="perflinks_keep_data" value="1"> Keep data when the plugin is deleted<\/label>/', $html );
+		$this->assertLessThan( strpos( $html, 'Keep data when the plugin is deleted' ), strpos( $html, 'name="perflinks_email_to"' ) );
+	}
+
+	public function test_saving_stores_keep_data_ticked_and_unticked() {
+		$_POST = array( 'perflinks_keep_data' => '1' );
+		$this->post( 'handle_settings', wp_create_nonce( ScanControls::SETTINGS_NONCE ) );
+		$this->assertTrue( Settings::keep_data() );
+
+		$_POST = array();
+		$this->post( 'handle_settings', wp_create_nonce( ScanControls::SETTINGS_NONCE ) );
+		$this->assertFalse( Settings::keep_data() );
+	}
+
 	/**
 	 * Call a form handler as a POST with this nonce.
 	 *

@@ -58,7 +58,7 @@ final class ScanControls {
 	}
 
 	/**
-	 * Save: both switches and the address. An invalid address saves nothing and comes back with the
+	 * Save: the switches and the address. An invalid address saves nothing and comes back with the
 	 * typed value, so it can be corrected.
 	 */
 	public static function handle_settings(): void {
@@ -75,9 +75,10 @@ final class ScanControls {
 		}
 		Settings::update(
 			array(
-				'weekly'   => ! empty( $_POST['perflinks_weekly'] ),
-				'email'    => ! empty( $_POST['perflinks_email'] ),
-				'email_to' => $to,
+				'weekly'    => ! empty( $_POST['perflinks_weekly'] ),
+				'email'     => ! empty( $_POST['perflinks_email'] ),
+				'email_to'  => $to,
+				'keep_data' => ! empty( $_POST['perflinks_keep_data'] ),
 			)
 		);
 		// phpcs:enable WordPress.Security.NonceVerification.Missing
@@ -144,7 +145,7 @@ final class ScanControls {
 	}
 
 	/**
-	 * The weekly switch, the email switch and its address, with a Save button.
+	 * The weekly switch, the email switch and its address, and Keep data, with a Save button.
 	 */
 	private static function settings_form(): void {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only refills the field after a refused save.
@@ -159,6 +160,7 @@ final class ScanControls {
 			esc_html__( 'Send to', 'performant-broken-link-checker' ),
 			esc_attr( '' !== $typed ? $typed : Settings::email_to() )
 		);
+		self::checkbox( 'perflinks_keep_data', __( 'Keep data when the plugin is deleted', 'performant-broken-link-checker' ), Settings::keep_data() );
 		printf( '<button type="submit" class="button button-secondary">%s</button></form>', esc_html__( 'Save', 'performant-broken-link-checker' ) );
 	}
 

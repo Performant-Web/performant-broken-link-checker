@@ -22,6 +22,7 @@ Performant Broken Link Checker is in development and not yet released.
 
 = 0.1.0 =
 * In development.
+* "Keep data when the plugin is deleted" beside Scan now (off by default), for uninstall to read; nothing is deleted yet.
 * A scan that resumes after a failed batch does not check again the links it already checked, so one failure is never counted twice toward "broken".
 * A weekly scan, on by default: it runs a week after activation and then every week, never at activation, and can be switched off with "Scan automatically every week" beside Scan now. Beside it, "Email me about new broken links" (off) and the address to send to (the site's admin email by default); the email itself comes in a later release.
 * A status line on Tools → Broken Links (the last scan, links, broken, could not verify) and a warning when the link or place limit is reached, with the fix. Copy diagnostics at the bottom of the screen, and the same facts in Site Health → Info: versions, tables against their caps, the last scan, the jobs and the settings in effect, with no links, link text, post titles or ignore-list entries.

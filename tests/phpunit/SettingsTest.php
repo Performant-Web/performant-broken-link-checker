@@ -50,4 +50,26 @@ class SettingsTest extends WP_UnitTestCase {
 		$this->assertTrue( Settings::get( 'weekly' ), 'A key not given keeps its value.' );
 		$this->assertArrayNotHasKey( Settings::OPTION, wp_load_alloptions() );
 	}
+
+	public function test_keep_data_is_off_by_default_and_stored_without_touching_the_rest() {
+		$this->assertFalse( Settings::keep_data() );
+
+		Settings::update(
+			array(
+				'weekly'   => false,
+				'email'    => true,
+				'email_to' => 'links@example.org',
+			)
+		);
+		Settings::update( array( 'keep_data' => true ) );
+
+		$this->assertTrue( Settings::keep_data() );
+		$this->assertTrue( Settings::get( 'keep_data' ) );
+		$this->assertFalse( Settings::get( 'weekly' ) );
+		$this->assertTrue( Settings::get( 'email' ) );
+		$this->assertSame( 'links@example.org', Settings::get( 'email_to' ) );
+
+		Settings::update( array( 'weekly' => true ) );
+		$this->assertTrue( Settings::keep_data(), 'Updating weekly alone keeps Keep data.' );
+	}
 }
