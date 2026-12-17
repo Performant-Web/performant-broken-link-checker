@@ -53,6 +53,19 @@ class LinksTest extends WP_UnitTestCase {
 		$this->assertSame( 'unchecked', $this->links->get( $ids['https://example.com/b'] )['status'] );
 	}
 
+	public function test_set_ignored_and_the_finders_mark_and_find_links_by_url_and_host() {
+		$ids = $this->links->upsert_many( array( 'https://example.com/a', 'https://www.example.com/b', 'https://notexample.com/c' ) );
+
+		$this->assertSame( array( $ids['https://example.com/a'], $ids['https://www.example.com/b'] ), array_map( 'intval', array_column( $this->links->find_by_host( 'example.com' ), 'id' ) ) );
+		$this->assertSame( array( $ids['https://notexample.com/c'] ), array_map( 'intval', array_column( $this->links->find_by_urls( array( 'https://notexample.com/c' ) ), 'id' ) ) );
+
+		$this->assertSame( 2, $this->links->set_ignored( array( $ids['https://example.com/a'], $ids['https://notexample.com/c'] ), true ) );
+		$this->assertSame( 1, (int) $this->links->get( $ids['https://example.com/a'] )['ignored'] );
+		$this->assertSame( 0, (int) $this->links->get( $ids['https://www.example.com/b'] )['ignored'] );
+		$this->assertSame( 1, $this->links->set_ignored( array( $ids['https://example.com/a'] ), false ) );
+		$this->assertSame( 0, $this->links->set_ignored( array(), true ) );
+	}
+
 	public function test_links_cap_refuses_new_urls_and_keeps_existing_ones() {
 		add_filter( 'perflinks_max_links', fn() => 2 );
 		$this->links->upsert_many( array( 'https://example.com/1', 'https://example.com/2' ) );
