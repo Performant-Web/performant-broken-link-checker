@@ -58,6 +58,8 @@ final class Classifier {
 				return self::verdict( 'unverified', $code, __( 'The site took longer than 10 seconds to answer.', 'performant-broken-link-checker' ) );
 			case 'perflinks_refused':
 				return self::verdict( 'unverified', $code, __( 'Not checked: the address is private or not a web address.', 'performant-broken-link-checker' ) );
+			case 'perflinks_ipv6_only':
+				return self::verdict( 'unverified', $code, __( 'Not checked: the site has only an IPv6 address, which WordPress cannot check safely.', 'performant-broken-link-checker' ) );
 			case 'perflinks_redirects':
 				return self::verdict( 'unverified', $code, __( 'Too many redirects.', 'performant-broken-link-checker' ) );
 		}

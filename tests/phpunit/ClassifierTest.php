@@ -215,6 +215,21 @@ class ClassifierTest extends WP_UnitTestCase {
 		);
 	}
 
+	public function test_ipv6_only_host_is_unverified_not_broken() {
+		$classified = $this->assertOutcome(
+			'unverified',
+			0,
+			self::result(
+				array(
+					'code'       => 0,
+					'error_code' => 'perflinks_ipv6_only',
+					'error'      => 'The site has only an IPv6 address.',
+				)
+			)
+		);
+		$this->assertStringContainsString( 'IPv6', $classified['reason'] );
+	}
+
 	public function test_connection_refused_is_not_found() {
 		$this->assertOutcome(
 			'not_found',
