@@ -1,6 +1,6 @@
 <?php
 /**
- * Activation, deactivation and the plugin's two tables.
+ * Activation, deactivation, uninstall and the plugin's two tables.
  *
  * @package Performant\BrokenLinkChecker
  */
@@ -55,6 +55,65 @@ final class Lifecycle {
 				WeeklyScan::unschedule();
 			}
 		);
+	}
+
+	/**
+	 * Uninstall: clean up every site (each site's Keep data decides for that site), 100 sites at a time
+	 * so a large network is never loaded at once (STANDARDS N8).
+	 */
+	public static function uninstall(): void {
+		if ( ! is_multisite() ) {
+			self::uninstall_site();
+			return;
+		}
+		$offset = 0;
+		do {
+			$site_ids = get_sites(
+				array(
+					'fields'  => 'ids',
+					'number'  => 100,
+					'offset'  => $offset,
+					'orderby' => 'id',
+					'order'   => 'ASC',
+				)
+			);
+			foreach ( $site_ids as $site_id ) {
+				switch_to_blog( (int) $site_id );
+				self::uninstall_site();
+				restore_current_blog();
+			}
+			$offset += 100;
+			$full    = 100 === count( $site_ids );
+		} while ( $full );
+	}
+
+	/**
+	 * Remove everything this plugin created on the current site: both tables, every `perflinks_` option and
+	 * transient, and every event. Nothing at all when Keep data is ticked here (SPEC §10). Posts are untouched.
+	 */
+	public static function uninstall_site(): void {
+		if ( Settings::keep_data() ) {
+			return;
+		}
+		global $wpdb;
+
+		Jobs::deactivate();
+		wp_unschedule_hook( Rechecks::EVENT );
+		wp_unschedule_hook( WeeklyScan::EVENT );
+
+		$wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i, %i', self::links_table(), self::places_table() ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.DirectDatabaseQuery.SchemaChange -- Our own tables, on uninstall.
+
+		// A prefix sweep, so an option a later release adds is never left behind (CORE C12). delete_option()
+		// on each name, transients included, so the object cache forgets them too.
+		$names = $wpdb->get_col( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Uninstall reads the names once.
+			$wpdb->prepare(
+				"SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s OR option_name LIKE %s",
+				$wpdb->esc_like( 'perflinks_' ) . '%',
+				$wpdb->esc_like( '_transient_perflinks_' ) . '%',
+				$wpdb->esc_like( '_transient_timeout_perflinks_' ) . '%'
+			)
+		);
+		array_map( 'delete_option', $names );
 	}
 
 	/**

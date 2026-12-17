@@ -7,7 +7,11 @@
 
 namespace Performant\BrokenLinkChecker\Tests;
 
+use Performant\BrokenLinkChecker\Jobs;
 use Performant\BrokenLinkChecker\Lifecycle;
+use Performant\BrokenLinkChecker\Rechecks;
+use Performant\BrokenLinkChecker\Settings;
+use Performant\BrokenLinkChecker\WeeklyScan;
 use WP_UnitTestCase;
 
 // phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- Test inspection of our own tables.
@@ -121,6 +125,125 @@ class LifecycleTest extends WP_UnitTestCase {
 		switch_to_blog( $existing );
 		perflinks_drop_tables();
 		restore_current_blog();
+	}
+
+	public function test_uninstall_site_removes_tables_options_transients_and_events() {
+		$this->leave_data_behind();
+
+		Lifecycle::uninstall_site();
+
+		$this->assertFalse( Lifecycle::tables_exist() );
+		$this->assertSame( array(), $this->our_options() );
+		$this->assertFalse( get_option( Settings::OPTION ) );
+		$this->assertFalse( get_transient( 'perflinks_action_notice_1' ) );
+		$this->assertSame( array(), $this->our_events() );
+	}
+
+	public function test_uninstall_site_keeps_everything_when_keep_data_is_ticked() {
+		$this->leave_data_behind();
+		Settings::update( array( 'keep_data' => true ) );
+		$options = $this->our_options();
+		$events  = $this->our_events();
+
+		Lifecycle::uninstall_site();
+
+		$this->assertTrue( Lifecycle::tables_exist() );
+		$this->assertSame( $options, $this->our_options() );
+		$this->assertSame( $events, $this->our_events() );
+		$this->assertTrue( Settings::keep_data() );
+	}
+
+	public function test_uninstall_site_without_tables_raises_nothing() {
+		global $wpdb;
+		perflinks_drop_tables();
+		$wpdb->last_error = '';
+
+		Lifecycle::uninstall_site();
+
+		$this->assertSame( '', $wpdb->last_error );
+		$this->assertFalse( Lifecycle::tables_exist() );
+	}
+
+	/**
+	 * The uninstall loop: each site's Keep data decides for that site.
+	 *
+	 * @group ms-required
+	 */
+	public function test_uninstall_on_a_network_honours_each_sites_keep_data() {
+		if ( ! is_multisite() ) {
+			$this->markTestSkipped( 'Multisite only.' );
+		}
+		$keep = self::factory()->blog->create();
+		$drop = self::factory()->blog->create();
+		foreach ( array( $keep, $drop ) as $site ) {
+			switch_to_blog( $site );
+			Lifecycle::install();
+			Settings::update( array( 'keep_data' => $keep === $site ) );
+			restore_current_blog();
+		}
+
+		Lifecycle::uninstall();
+
+		switch_to_blog( $keep );
+		$kept = Lifecycle::tables_exist();
+		perflinks_drop_tables();
+		restore_current_blog();
+		switch_to_blog( $drop );
+		$dropped = ! Lifecycle::tables_exist() && false === get_option( Settings::OPTION );
+		restore_current_blog();
+		$this->assertTrue( $kept );
+		$this->assertTrue( $dropped );
+	}
+
+	/**
+	 * Tables, a scan record, a job option, a transient and every kind of event.
+	 */
+	private function leave_data_behind(): void {
+		Lifecycle::install();
+		Settings::update( array( 'keep_data' => false ) );
+		update_option( 'perflinks_last_scan', array( 'links' => 3 ), false );
+		update_option( Jobs::PREFIX . 'scan', array( 'status' => 'done' ), false );
+		set_transient( 'perflinks_action_notice_1', array( 'x' ), 300 );
+		wp_schedule_single_event( time() + 60, Jobs::PREFIX . 'scan' );
+		wp_schedule_single_event( time() + 60, Rechecks::EVENT );
+		WeeklyScan::schedule();
+		$this->assertCount( 3, $this->our_events() );
+	}
+
+	/**
+	 * Every option and transient named `perflinks_%` on this site, by name.
+	 *
+	 * @return array<string, string>
+	 */
+	private function our_options(): array {
+		global $wpdb;
+		$rows = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s ORDER BY option_name",
+				'perflinks\_%',
+				'\_transient%perflinks\_%'
+			),
+			ARRAY_A
+		);
+		return array_column( $rows, 'option_value', 'option_name' );
+	}
+
+	/**
+	 * Our cron hooks on this site.
+	 *
+	 * @return string[]
+	 */
+	private function our_events(): array {
+		$hooks = array();
+		foreach ( (array) _get_cron_array() as $events ) {
+			foreach ( array_keys( (array) $events ) as $hook ) {
+				if ( str_starts_with( (string) $hook, 'perflinks_' ) ) {
+					$hooks[] = (string) $hook;
+				}
+			}
+		}
+		sort( $hooks );
+		return $hooks;
 	}
 
 	/**
