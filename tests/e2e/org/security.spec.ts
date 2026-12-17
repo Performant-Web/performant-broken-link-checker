@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { APIRequestContext } from '@playwright/test';
 import { test, expect } from '@wordpress/e2e-test-utils-playwright';
-import { securityProbe, wpCli } from '../utils/debug-log';
+import { holdWpCron, securityProbe, wpCli } from '../utils/debug-log';
 import { setPluginStatus } from '../utils/main-flow';
 import { submitLoginForm } from '../utils/login';
 
@@ -103,16 +103,22 @@ test.describe( 'Org pain suite: our entry points', () => {
 		} );
 
 		test( 'Cancel without a nonce, or with a wrong one, leaves a running scan running', async ( { page } ) => {
-			// The same requests with the nonce do start and cancel: the refusals are the nonce's.
-			const valid = ( await probe( page.request, ACTIONS.perflinks_scan_start.nonce ) ).nonce;
-			expect( ( await adminPost( page.request, 'perflinks_scan_start', valid ) ).status() ).toBe( 302 );
-			expect( await scan( page.request ) ).toMatchObject( { running: true, cancelled: false } );
-			for ( const nonce of [ null, '', 'a1b2c3d4e5' ] ) {
-				expect( ( await adminPost( page.request, 'perflinks_scan_cancel', nonce ) ).status() ).toBe( 403 );
+			// The same requests with the nonce do start and cancel: the refusals are the nonce's. WP-Cron is held:
+			// each of these requests would otherwise spawn a batch, and a small site's scan ends in about four.
+			holdWpCron( true );
+			try {
+				const valid = ( await probe( page.request, ACTIONS.perflinks_scan_start.nonce ) ).nonce;
+				expect( ( await adminPost( page.request, 'perflinks_scan_start', valid ) ).status() ).toBe( 302 );
+				expect( await scan( page.request ) ).toMatchObject( { running: true, cancelled: false } );
+				for ( const nonce of [ null, '', 'a1b2c3d4e5' ] ) {
+					expect( ( await adminPost( page.request, 'perflinks_scan_cancel', nonce ) ).status() ).toBe( 403 );
+				}
+				expect( await scan( page.request ), 'still running after the refused cancels' ).toMatchObject( { running: true, cancelled: false } );
+				expect( ( await adminPost( page.request, 'perflinks_scan_cancel', valid ) ).status() ).toBe( 302 );
+				expect( await scan( page.request ) ).toMatchObject( { running: false, cancelled: true } );
+			} finally {
+				holdWpCron( false );
 			}
-			expect( await scan( page.request ), 'still running after the refused cancels' ).toMatchObject( { cancelled: false } );
-			expect( ( await adminPost( page.request, 'perflinks_scan_cancel', valid ) ).status() ).toBe( 302 );
-			expect( await scan( page.request ) ).toMatchObject( { running: false, cancelled: true } );
 		} );
 
 		test( 'Add and Remove with a valid nonce do change the ignore list: the refusals are the nonce\'s', async ( { page } ) => {

@@ -118,6 +118,19 @@ export function runDueCron(): void {
 	testsCli( 'wp cron event run --due-now' );
 }
 
+/**
+ * Hold WP-Cron off, or let it run again. Held, no page load spawns a cron run and a run already going stops
+ * before its next event: WordPress's own lock (the doing_cron transient), taken for nine minutes, under core's
+ * ten-minute cap. For a test that needs a job to stay where it left it between requests.
+ */
+export function holdWpCron( hold: boolean ): void {
+	wpCli(
+		hold
+			? `eval 'set_transient( "doing_cron", sprintf( "%.22F", microtime( true ) + 9 * MINUTE_IN_SECONDS ) );'`
+			: 'transient delete doing_cron'
+	);
+}
+
 /** Each autoloaded option's size in bytes (name and value), keyed by name. */
 export function autoloadedOptions(): Record< string, number > {
 	return JSON.parse(
