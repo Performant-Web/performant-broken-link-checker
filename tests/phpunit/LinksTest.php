@@ -123,6 +123,25 @@ class LinksTest extends WP_UnitTestCase {
 		$this->assertCount( 1, $this->links->due( 1, '2026-01-15 00:00:00' ) );
 	}
 
+	public function test_next_due_is_the_earliest_next_check_of_links_not_ignored() {
+		$this->assertNull( $this->links->next_due(), 'An empty table has nothing due.' );
+
+		$ids = array_values( $this->links->upsert_many( array( 'https://a.example/', 'https://b.example/', 'https://c.example/' ) ) );
+		$this->assertNull( $this->links->next_due(), 'Links with no next_check have nothing due.' );
+
+		$this->links->update_check(
+			$ids[0],
+			array(
+				'next_check' => '2026-01-01 00:00:00',
+				'ignored'    => 1,
+			)
+		);
+		$this->links->update_check( $ids[1], array( 'next_check' => '2026-03-01 00:00:00' ) );
+		$this->links->update_check( $ids[2], array( 'next_check' => '2026-02-01 00:00:00' ) );
+
+		$this->assertSame( '2026-02-01 00:00:00', $this->links->next_due() );
+	}
+
 	public function test_after_id_skips_ignored_rows_and_orders_by_id() {
 		$ids = array_values( $this->links->upsert_many( array( 'https://example.com/1', 'https://example.com/2', 'https://example.com/3', 'https://example.com/4' ) ) );
 		$this->links->update_check( $ids[2], array( 'ignored' => 1 ) );
@@ -179,6 +198,7 @@ class LinksTest extends WP_UnitTestCase {
 		$this->assertSame( array(), $links->get( 1 ) );
 		$this->assertSame( 0, $links->update_check( 1, array( 'status' => 'ok' ) ) );
 		$this->assertSame( array(), $links->due( 10, '2026-01-01 00:00:00' ) );
+		$this->assertNull( $links->next_due() );
 		$this->assertSame( array(), $links->counts() );
 		$this->assertSame( 0, $links->delete_orphans() );
 		$this->assertSame( array(), $links->at_cap() );

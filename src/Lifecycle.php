@@ -1,6 +1,6 @@
 <?php
 /**
- * Activation and the plugin's two tables.
+ * Activation, deactivation and the plugin's two tables.
  *
  * @package Performant\BrokenLinkChecker
  */
@@ -26,13 +26,44 @@ final class Lifecycle {
 	}
 
 	/**
-	 * Activation hook.
+	 * Activation hook: the tables, and the rechecks event when links are due.
 	 *
 	 * @param bool $network_wide Whether the plugin is being network-activated.
 	 */
 	public static function activate( $network_wide = false ): void {
+		self::each_site(
+			$network_wide,
+			static function (): void {
+				self::install();
+				Rechecks::schedule();
+			}
+		);
+	}
+
+	/**
+	 * Deactivation hook: unschedule every job event and the rechecks event. The data stays (SPEC §10).
+	 *
+	 * @param bool $network_wide Whether the plugin is being network-deactivated.
+	 */
+	public static function deactivate( $network_wide = false ): void {
+		self::each_site(
+			$network_wide,
+			static function (): void {
+				Jobs::deactivate();
+				Rechecks::unschedule();
+			}
+		);
+	}
+
+	/**
+	 * Run $task on the current site, or on every site when network-wide.
+	 *
+	 * @param bool     $network_wide Whether on every site of the network.
+	 * @param callable $task         The work for one site.
+	 */
+	private static function each_site( $network_wide, callable $task ): void {
 		if ( ! is_multisite() || ! $network_wide ) {
-			self::install();
+			$task();
 			return;
 		}
 		$site_ids = get_sites(
@@ -43,7 +74,7 @@ final class Lifecycle {
 		);
 		foreach ( $site_ids as $site_id ) {
 			switch_to_blog( (int) $site_id );
-			self::install();
+			$task();
 			restore_current_blog();
 		}
 	}

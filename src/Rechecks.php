@@ -1,6 +1,6 @@
 <?php
 /**
- * Applies one check's outcome to a link: its status, failure count and next check (SPEC §6 F2, F3, Must never 1).
+ * Applies one check's outcome to a link, and runs the rechecks when they come due (SPEC §6 F2, F3, Must never 1, 4, 7).
  *
  * @package Performant\BrokenLinkChecker
  */
@@ -10,8 +10,23 @@ namespace Performant\BrokenLinkChecker;
 /**
  * An external link is only called broken after three failed checks spread over at least 24 hours, so
  * one bad result never decides it (Decision 1). A success at any point clears the failures.
+ *
+ * The rechecks run as the `rechecks` job, started by one single WP-Cron event at the earliest next_check,
+ * so a site with nothing due runs nothing (design-guidance 8). They check links through the scan's path.
  */
 final class Rechecks {
+
+	public const EVENT         = 'perflinks_rechecks_due';
+	public const JOB           = 'rechecks';
+	public const TIME_LIMIT    = 20;
+	public const LINKS_PER_RUN = 25;
+
+	/**
+	 * The clock, Unix seconds; null for time(). Tests inject a fake.
+	 *
+	 * @var callable|null
+	 */
+	private static $clock = null;
 
 	/** Seconds from the first failure to the first recheck. */
 	private const FIRST_RECHECK = HOUR_IN_SECONDS;
@@ -21,6 +36,83 @@ final class Rechecks {
 
 	/** The fail_count column is a tinyint unsigned. */
 	private const MAX_FAILS = 255;
+
+	/**
+	 * Register the job and hook the event. Adds hooks only: no query.
+	 */
+	public static function register(): void {
+		Jobs::register(
+			self::JOB,
+			array(
+				'callback'   => array( self::class, 'run_batch' ),
+				'time_limit' => self::TIME_LIMIT,
+			)
+		);
+		add_action( self::EVENT, array( self::class, 'on_due' ) );
+	}
+
+	/**
+	 * Use this clock instead of time(). For tests; null restores the real one.
+	 *
+	 * @param callable|null $clock Returns the time in Unix seconds.
+	 */
+	public static function use_clock( ?callable $clock ): void {
+		self::$clock = $clock;
+	}
+
+	/**
+	 * The event: start the rechecks job, unless a scan is running (its end schedules the event again).
+	 */
+	public static function on_due(): void {
+		if ( Scanner::status()['running'] ) {
+			return;
+		}
+		Jobs::start( self::JOB );
+	}
+
+	/**
+	 * One batch of the job: the links due now, at most 25, checked as a scan checks them.
+	 *
+	 * @param array<string, mixed> $state    The state the last batch returned.
+	 * @param float                $deadline When the batch must end, as a microtime.
+	 * @return array{state: array<string, mixed>, done: bool, progress: array{done: int, total: int}}
+	 */
+	public static function run_batch( array $state, float $deadline ): array {
+		$done = (int) ( $state['done'] ?? 0 );
+		$due  = ( new Links() )->due( self::LINKS_PER_RUN, self::stamp( self::now() ) );
+		if ( $due ) {
+			$done += count( $due ) - count( Scanner::check_links( $due, $deadline ) );
+		} else {
+			self::schedule();
+		}
+		return array(
+			'state'    => array( 'done' => $done ),
+			'done'     => ! $due,
+			'progress' => array(
+				'done'  => $done,
+				'total' => $done,
+			),
+		);
+	}
+
+	/**
+	 * Schedule the event at the earliest next_check, replacing any other; none when nothing is due.
+	 */
+	public static function schedule(): void {
+		wp_clear_scheduled_hook( self::EVENT );
+		$next = ( new Links() )->next_due();
+		$time = null === $next ? null : self::parse( $next );
+		if ( null !== $time ) {
+			wp_schedule_single_event( $time, self::EVENT );
+		}
+	}
+
+	/**
+	 * Deactivation: remove the event on the current site. The links keep their next_check (SPEC §10).
+	 */
+	public static function unschedule(): void {
+		wp_clear_scheduled_hook( self::EVENT );
+	}
 
 	/**
 	 * Decides the fields to write for a link after one outcome. Pure: the time is passed in.
@@ -82,7 +174,34 @@ final class Rechecks {
 		if ( ! $link ) {
 			return 0;
 		}
-		return $links->update_check( $link_id, self::apply( $link, $outcome, time() ) );
+		$fields  = self::apply( $link, $outcome, self::now() );
+		$updated = $links->update_check( $link_id, $fields );
+		if ( $updated && null !== $fields['next_check'] ) {
+			self::schedule_by( (string) $fields['next_check'] );
+		}
+		return $updated;
+	}
+
+	/**
+	 * Move the event earlier when a link is now due before it; nothing when it is already as early.
+	 *
+	 * @param string $next_check UTC time, `Y-m-d H:i:s`.
+	 */
+	private static function schedule_by( string $next_check ): void {
+		$time      = self::parse( $next_check );
+		$scheduled = wp_next_scheduled( self::EVENT );
+		if ( null === $time || ( false !== $scheduled && $scheduled <= $time ) ) {
+			return;
+		}
+		wp_clear_scheduled_hook( self::EVENT );
+		wp_schedule_single_event( $time, self::EVENT );
+	}
+
+	/**
+	 * The time, from the injected clock or time().
+	 */
+	private static function now(): int {
+		return null === self::$clock ? time() : (int) ( self::$clock )();
 	}
 
 	/**
