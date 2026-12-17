@@ -137,7 +137,7 @@ final class HostThrottle {
 	 *
 	 * @return float Seconds.
 	 */
-	private function delay(): float {
+	public function delay(): float {
 		return max( self::MIN_DELAY, (float) apply_filters( 'perflinks_host_delay', self::MIN_DELAY ) );
 	}
 }

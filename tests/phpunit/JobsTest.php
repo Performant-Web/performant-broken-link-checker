@@ -375,6 +375,7 @@ class JobsTest extends WP_UnitTestCase {
 				'finished'   => null,
 				'last_error' => '',
 				'cancelled'  => false,
+				'failures'   => 0,
 			),
 			Jobs::status( 'three' )
 		);

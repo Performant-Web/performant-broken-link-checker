@@ -34,6 +34,7 @@ final class Plugin {
 		Rechecks::register();
 		Admin\LinksScreen::register();
 		Admin\ScanControls::register();
+		SiteHealth::register();
 		Cli::register();
 
 		/**

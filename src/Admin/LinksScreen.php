@@ -7,6 +7,7 @@
 
 namespace Performant\BrokenLinkChecker\Admin;
 
+use Performant\BrokenLinkChecker\Diagnostics;
 use Performant\BrokenLinkChecker\IgnoreList;
 use Performant\BrokenLinkChecker\Lifecycle;
 use Performant\BrokenLinkChecker\Links;
@@ -21,6 +22,7 @@ final class LinksScreen {
 	public const IGNORE_NONCE  = 'perflinks_ignore';
 	public const IGNORE_ADD    = 'perflinks_ignore_add';
 	public const IGNORE_REMOVE = 'perflinks_ignore_remove';
+	public const COPY_SCRIPT   = 'perflinks-copy-diagnostics';
 
 	/**
 	 * Add the menu entry and the ignore list's form handlers. On multisite, each site's own Tools menu; nothing in the network admin.
@@ -29,6 +31,7 @@ final class LinksScreen {
 		add_action( 'admin_menu', array( self::class, 'add_menu' ) );
 		add_action( 'admin_post_' . self::IGNORE_ADD, array( self::class, 'handle_ignore_add' ) );
 		add_action( 'admin_post_' . self::IGNORE_REMOVE, array( self::class, 'handle_ignore_remove' ) );
+		add_action( 'admin_enqueue_scripts', array( self::class, 'enqueue' ) );
 	}
 
 	/**
@@ -68,37 +71,59 @@ final class LinksScreen {
 	}
 
 	/**
-	 * The page: the missing-tables notice, or the tabs, the search and the list.
+	 * The page: the status line, the scan controls, the tabs and the list, then Copy diagnostics.
 	 */
 	public static function render(): void {
 		if ( ! current_user_can( self::capability() ) ) {
 			wp_die( esc_html__( 'Sorry, you are not allowed to access this page.', 'performant-broken-link-checker' ), 403 );
 		}
 		echo '<div class="wrap"><h1>' . esc_html__( 'Broken Links', 'performant-broken-link-checker' ) . '</h1>';
+		self::render_body();
+		echo '</div>';
+	}
+
+	/**
+	 * Copy diagnostics' script, on our screen only.
+	 *
+	 * @param string $hook_suffix The screen's hook suffix.
+	 */
+	public static function enqueue( $hook_suffix ): void {
+		if ( ScanControls::HOOK_SUFFIX === $hook_suffix ) {
+			wp_enqueue_script( self::COPY_SCRIPT, plugins_url( 'assets/js/copy-diagnostics.js', PERFLINKS_FILE ), array(), PERFLINKS_VERSION, array( 'in_footer' => true ) );
+		}
+	}
+
+	/**
+	 * Everything under the title. The status line reuses the tabs' counts, and the box the same reads.
+	 */
+	private static function render_body(): void {
 		if ( ! Lifecycle::tables_exist() ) {
-			echo '<div class="notice notice-error"><p>' . esc_html__( "The plugin's tables are missing. Deactivate and activate the plugin to create them.", 'performant-broken-link-checker' ) . '</p></div></div>';
+			echo '<p class="perflinks-status">' . esc_html__( "The plugin's tables are missing.", 'performant-broken-link-checker' ) . '</p>';
+			echo '<div class="notice notice-error"><p>' . esc_html__( "The plugin's tables are missing. Deactivate and activate the plugin to create them.", 'performant-broken-link-checker' ) . '</p></div>';
+			Status::render_diagnostics( new Diagnostics( null, null, false ) );
 			return;
 		}
 		LinkActionPages::render_notice();
 		if ( LinkActionPages::render() ) {
-			echo '</div>';
 			return;
 		}
-		ScanControls::render();
-		$table = new LinksTable( new Links() );
+		$links = new Links();
+		$table = new LinksTable( $links );
 		$table->prepare_items();
+		Status::render( $links, $table->counts() );
+		ScanControls::render();
 		$table->views();
 		if ( LinksTable::IGNORED_TAB === $table->current_tab() ) {
 			self::render_ignored();
-			echo '</div>';
-			return;
+		} else {
+			echo '<form method="get">';
+			printf( '<input type="hidden" name="page" value="%s">', esc_attr( self::SLUG ) );
+			printf( '<input type="hidden" name="status" value="%s">', esc_attr( $table->current_tab() ) );
+			$table->search_box( __( 'Search links', 'performant-broken-link-checker' ), 'perflinks-search' );
+			$table->display();
+			echo '</form>';
 		}
-		echo '<form method="get">';
-		printf( '<input type="hidden" name="page" value="%s">', esc_attr( self::SLUG ) );
-		printf( '<input type="hidden" name="status" value="%s">', esc_attr( $table->current_tab() ) );
-		$table->search_box( __( 'Search links', 'performant-broken-link-checker' ), 'perflinks-search' );
-		$table->display();
-		echo '</form></div>';
+		Status::render_diagnostics( new Diagnostics( $links, $table->counts(), true ) );
 	}
 
 	/**
