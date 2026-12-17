@@ -14,6 +14,18 @@
 # .dev.env's.
 set -euo pipefail
 
+"$(dirname "${BASH_SOURCE[0]}")/docker-mirror.sh"
+
+# Three tries: a registry that answers 429 or 5xx once is not a red check.
+pull() {
+	local try
+	for try in 1 2 3; do
+		docker pull --quiet "$1" && return 0
+		[ "$try" = 3 ] || sleep $((try * 15))
+	done
+	return 1
+}
+
 setup="${1:-most-common}"
 db="${2:-$(sed -n 's/^DB_IMAGE=//p' .dev.env)}"
 image=ghcr.io/performant-web/cm-dev
@@ -30,7 +42,7 @@ else
 		exit 1
 	}
 	start=$(date +%s)
-	docker pull --quiet "$image:$pin"
+	pull "$image:$pin"
 	echo "Pulled $setup ($pin) in $(($(date +%s) - start)) s"
 fi
-docker pull --quiet "$db"
+pull "$db"

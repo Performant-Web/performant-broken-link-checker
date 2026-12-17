@@ -176,6 +176,11 @@ jobs:
         with:
           zip: dist/performant-broken-link-checker.zip
 
+      # wp-env's images, in the action below, come from Docker Hub.
+      - name: Docker Hub mirror
+        if: steps.plan.outputs.docs-only != 'true'
+        run: .github/scripts/docker-mirror.sh
+
       - uses: wordpress/plugin-check-action@10857da14b6c2246d15402b3e69f777edcf8c12e # v1.1.9
         if: steps.plan.outputs.docs-only != 'true'
         with:

@@ -215,6 +215,7 @@ jobs:
       - name: Dev stack
         run: |
           set -euo pipefail
+          .github/scripts/dev-image.sh most-common
           _factory/.github/agent/dev-setup.sh "$PWD" "$RUNNER_TEMP/dev-stack"
           echo "DEV_STACK_DIR=$RUNNER_TEMP/dev-stack" >> "$GITHUB_ENV"
 
@@ -224,6 +225,7 @@ jobs:
       # 50 minutes, inside the job's 60: a run that reached the job limit was
       # cancelled with its report unposted (12-15, pdf-invoices#29; factory#328's audit).
       - name: Agent
+        id: agent
         timeout-minutes: 50
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -292,14 +294,22 @@ jobs:
             gh issue comment "$ISSUE_NUMBER" -R "$TARGET" --body-file "$RUNNER_TEMP/run-report.md"
           fi
 
-      # A failed run keeps `agent-working`: a person looks, then removes it to retry.
+      # A run whose agent started keeps `agent-working`: a person looks, then removes
+      # it to retry. One that died before that (an image, a registry, npm) did no work,
+      # so its issue goes back to the queue at once. A follow-up's PR holds its issue.
       - name: Report a failed run
         if: failure() || cancelled()
         env:
           GH_TOKEN: ${{ steps.report.outputs.token }}
+          AGENT: ${{ steps.agent.outcome }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          gh issue comment "$ISSUE_NUMBER" -R "$TARGET" --body "Agent run did not finish: $RUN_URL. The issue keeps \`agent-working\` so it isn't picked again; remove that label to retry."
+          if [ "${AGENT:-skipped}" = skipped ] && [ "$MODE" != resume ]; then
+            gh issue edit "$ISSUE_NUMBER" -R "$TARGET" --remove-label agent-working
+            gh issue comment "$ISSUE_NUMBER" -R "$TARGET" --body "Agent run stopped before the agent started: $RUN_URL. No work was done, so the issue is back in the queue."
+          else
+            gh issue comment "$ISSUE_NUMBER" -R "$TARGET" --body "Agent run did not finish: $RUN_URL. The issue keeps \`agent-working\` so it isn't picked again; remove that label to retry."
+          fi
 
   # A waiting issue a follow-up can't help (4 used, no CI, no PR). Only gh runs.
   # Short-lived branches (factory DECISIONS row 111): a PR stuck after two
