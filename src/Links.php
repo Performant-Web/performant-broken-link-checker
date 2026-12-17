@@ -227,6 +227,17 @@ final class Links {
 	}
 
 	/**
+	 * The earliest next_check of the links not ignored, for the rechecks event.
+	 *
+	 * @return string|null UTC time, `Y-m-d H:i:s`; null when nothing is due or the table is missing.
+	 */
+	public function next_due(): ?string {
+		global $wpdb;
+		$next = $this->quietly( fn() => $wpdb->get_var( $wpdb->prepare( 'SELECT MIN(next_check) FROM %i WHERE ignored = 0', Lifecycle::links_table() ) ) );
+		return is_string( $next ) && '' !== $next ? $next : null;
+	}
+
+	/**
 	 * Links not ignored with an id above $after_id, by id: the scan's checking order.
 	 *
 	 * @param int $after_id The last id already read.

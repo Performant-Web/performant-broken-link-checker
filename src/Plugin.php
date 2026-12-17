@@ -31,6 +31,7 @@ final class Plugin {
 		Lifecycle::register();
 		Places::register();
 		Scanner::register();
+		Rechecks::register();
 
 		/**
 		 * Fires once the plugin has booted.

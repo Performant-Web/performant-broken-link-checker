@@ -7,17 +7,85 @@
 
 namespace Performant\BrokenLinkChecker\Tests;
 
+use Performant\BrokenLinkChecker\Jobs;
 use Performant\BrokenLinkChecker\Lifecycle;
 use Performant\BrokenLinkChecker\Links;
 use Performant\BrokenLinkChecker\Rechecks;
+use Performant\BrokenLinkChecker\Scanner;
 use WP_UnitTestCase;
 
 /**
  * Pure logic for apply(): times are injected, so nothing sleeps. record() is checked against the table.
+ * The runner is driven through its cron event and the job's hook, with pre_http_request and an injected now.
  */
 class RechecksTest extends WP_UnitTestCase {
 
 	private const T0 = '2026-12-17 00:00:00';
+
+	/** A public host as an IP literal, so the tests don't depend on DNS. */
+	private const URL = 'https://93.184.215.30/gone';
+
+	/**
+	 * The time Rechecks sees, Unix seconds.
+	 *
+	 * @var int
+	 */
+	private int $now = 0;
+
+	/**
+	 * Status codes still to answer, per URL, in order; 200 once they run out.
+	 *
+	 * @var array<string, int[]>
+	 */
+	private array $codes = array();
+
+	/**
+	 * URLs requested, in order.
+	 *
+	 * @var string[]
+	 */
+	private array $requests = array();
+
+	/**
+	 * Seconds the fake sleep has added to the scanner's clock.
+	 *
+	 * @var float
+	 */
+	private float $offset = 0.0;
+
+	public function set_up() {
+		parent::set_up();
+		Lifecycle::install();
+		Jobs::reset_registry();
+		Scanner::register();
+		Rechecks::register();
+		$this->now = strtotime( self::T0 . ' UTC' );
+		Rechecks::use_clock( fn(): int => $this->now );
+		Scanner::use_clock( fn(): float => microtime( true ) + $this->offset, fn( float $seconds ) => $this->offset += $seconds );
+		add_filter( 'pre_http_request', array( $this, 'respond' ), 10, 3 );
+	}
+
+	/**
+	 * Answers with the next code queued for the URL.
+	 *
+	 * @param false|array $pre  Unused.
+	 * @param array       $args Unused.
+	 * @param string      $url  Request URL.
+	 * @return array
+	 */
+	public function respond( $pre, $args, $url ) {
+		$this->requests[] = $url;
+		$code             = isset( $this->codes[ $url ] ) && $this->codes[ $url ] ? array_shift( $this->codes[ $url ] ) : 200;
+		return array(
+			'headers'  => array(),
+			'body'     => '',
+			'response' => array(
+				'code'    => $code,
+				'message' => '',
+			),
+			'cookies'  => array(),
+		);
+	}
 
 	/**
 	 * A Classifier outcome with the given fields changed.
@@ -206,7 +274,142 @@ class RechecksTest extends WP_UnitTestCase {
 		$this->assertSame( array(), $links->due( 10, '9999-12-31 23:59:59' ) );
 	}
 
+	public function test_a_404_is_rechecked_at_one_hour_and_24_hours_then_broken_with_no_event_left() {
+		$this->codes[ self::URL ] = array( 404, 404, 404 );
+		$this->scan();
+
+		$this->assertSame( 'failed_once', $this->row()['status'] );
+		$this->assertSame( $this->time_at( HOUR_IN_SECONDS ), wp_next_scheduled( Rechecks::EVENT ), 'The event is at the link\'s next_check.' );
+
+		$this->fire( HOUR_IN_SECONDS );
+		$this->assertSame( 'failed_twice', $this->row()['status'] );
+		$this->assertSame( $this->time_at( DAY_IN_SECONDS ), wp_next_scheduled( Rechecks::EVENT ) );
+
+		$this->fire( DAY_IN_SECONDS );
+		$this->assertSame( 'broken', $this->row()['status'] );
+		$this->assertFalse( wp_next_scheduled( Rechecks::EVENT ) );
+		$this->assertSame( array( self::URL, self::URL, self::URL ), $this->requests );
+	}
+
+	public function test_a_link_that_fails_once_ends_ok_with_no_event_left() {
+		$this->codes[ self::URL ] = array( 500, 200 );
+		$this->scan();
+		$this->assertSame( 'failed_once', $this->row()['status'] );
+
+		$this->fire( HOUR_IN_SECONDS );
+
+		$this->assertSame( 'ok', $this->row()['status'] );
+		$this->assertFalse( wp_next_scheduled( Rechecks::EVENT ) );
+	}
+
+	public function test_the_event_does_nothing_while_a_scan_is_running() {
+		$id = $this->due_link();
+		$this->assertTrue( Scanner::start() );
+
+		$this->fire( HOUR_IN_SECONDS );
+
+		$this->assertSame( array(), $this->requests );
+		$this->assertFalse( Jobs::status( Rechecks::JOB )['running'] );
+		$this->assertSame( 'failed_once', ( new Links() )->get( $id )['status'] );
+	}
+
+	public function test_a_failure_due_earlier_moves_the_event_earlier() {
+		$links = new Links();
+		$later = array_values( $links->upsert_many( array( 'https://93.184.215.31/later' ) ) )[0];
+		$links->update_check( $later, array( 'next_check' => gmdate( 'Y-m-d H:i:s', $this->time_at( 2 * DAY_IN_SECONDS ) ) ) );
+		Rechecks::schedule();
+		$this->assertSame( $this->time_at( 2 * DAY_IN_SECONDS ), wp_next_scheduled( Rechecks::EVENT ) );
+
+		$id = array_values( $links->upsert_many( array( self::URL ) ) )[0];
+		Rechecks::record( $id, self::outcome( 'not_found', 404 ) );
+
+		$this->assertSame( $this->time_at( HOUR_IN_SECONDS ), wp_next_scheduled( Rechecks::EVENT ) );
+	}
+
+	public function test_activation_schedules_the_event_and_deactivation_removes_it() {
+		$this->due_link();
+		wp_clear_scheduled_hook( Rechecks::EVENT );
+
+		Lifecycle::activate();
+		$this->assertSame( $this->time_at( HOUR_IN_SECONDS ), wp_next_scheduled( Rechecks::EVENT ) );
+
+		Lifecycle::deactivate();
+		$this->assertFalse( wp_next_scheduled( Rechecks::EVENT ) );
+		$this->assertNotNull( ( new Links() )->next_due(), 'Deactivation keeps the data.' );
+	}
+
+	public function test_with_the_tables_missing_nothing_is_scheduled() {
+		perflinks_drop_tables();
+
+		Rechecks::schedule();
+
+		$this->assertFalse( wp_next_scheduled( Rechecks::EVENT ) );
+	}
+
+	/**
+	 * A post linking to URL, found and checked by a scan at T0.
+	 */
+	private function scan(): void {
+		self::factory()->post->create( array( 'post_content' => '<a href="' . self::URL . '">gone</a>' ) );
+		$this->assertTrue( Scanner::start() );
+		$batches = 0;
+		while ( $batches++ < 20 && Scanner::status()['running'] ) {
+			do_action( 'perflinks_job_' . Scanner::JOB );
+		}
+		$this->assertFalse( Scanner::status()['running'], 'The scan finished.' );
+	}
+
+	/**
+	 * Fire the event at T0 plus $after seconds, then run the job it started until it ends.
+	 *
+	 * @param int $after Seconds after T0.
+	 */
+	private function fire( int $after ): void {
+		$this->now = $this->time_at( $after );
+		do_action( 'perflinks_rechecks_due' );
+		$batches = 0;
+		while ( $batches++ < 20 && Jobs::status( Rechecks::JOB )['running'] ) {
+			do_action( 'perflinks_job_' . Rechecks::JOB );
+		}
+		$this->assertFalse( Jobs::status( Rechecks::JOB )['running'], 'The rechecks job finished.' );
+	}
+
+	/**
+	 * A stored link that failed once at T0.
+	 *
+	 * @return int Its id.
+	 */
+	private function due_link(): int {
+		$links = new Links();
+		$id    = array_values( $links->upsert_many( array( self::URL ) ) )[0];
+		$links->update_check( $id, self::apply_at( self::link(), self::outcome( 'not_found', 404 ), 0 ) );
+		return $id;
+	}
+
+	/**
+	 * T0 plus $after seconds.
+	 *
+	 * @param int $after Seconds.
+	 */
+	private function time_at( int $after ): int {
+		return strtotime( self::T0 . ' UTC' ) + $after;
+	}
+
+	/**
+	 * The stored link for URL.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function row(): array {
+		global $wpdb;
+		return (array) $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM %i WHERE url = %s', Lifecycle::links_table(), self::URL ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Test read of our own table.
+	}
+
 	public function tear_down() {
+		Lifecycle::deactivate();
+		Jobs::reset_registry();
+		Rechecks::use_clock( null );
+		Scanner::use_clock( null, null );
 		perflinks_drop_tables();
 		parent::tear_down();
 	}
