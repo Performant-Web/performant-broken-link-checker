@@ -15,6 +15,8 @@ use WP_UnitTestCase;
  */
 class JobsTest extends WP_UnitTestCase {
 
+	private const CRASHED = 'A batch stopped without finishing (a fatal error, a memory limit or a killed request).';
+
 	/**
 	 * How many times the test callback ran.
 	 *
@@ -200,6 +202,102 @@ class JobsTest extends WP_UnitTestCase {
 		$this->batch();
 		$this->assertSame( 1, $this->calls );
 		$this->assertSame( 1, Jobs::status( 'three' )['progress']['done'] );
+		$this->assertSame( self::CRASHED, Jobs::status( 'three' )['last_error'] );
+	}
+
+	public function test_while_a_batch_runs_a_watchdog_is_due_after_its_lock_goes_stale() {
+		$next = null;
+		Jobs::register(
+			'watch',
+			array(
+				'callback' => function ( array $state ) use ( &$next ) {
+					$next = wp_next_scheduled( 'perflinks_job_watch' );
+					return array(
+						'state'    => $state,
+						'done'     => true,
+						'progress' => array(
+							'done'  => 1,
+							'total' => 1,
+						),
+					);
+				},
+			)
+		);
+		Jobs::start( 'watch' );
+		do_action( 'perflinks_job_watch' );
+		$this->assertEqualsWithDelta( time() + Jobs::DEFAULT_TIME_LIMIT + Jobs::LOCK_GRACE + 1, $next, 2 );
+	}
+
+	public function test_a_normal_batch_leaves_only_the_next_batch_due_now() {
+		Jobs::start( 'three' );
+		$this->batch();
+		$this->assertEqualsWithDelta( time(), wp_next_scheduled( 'perflinks_job_three' ), 2, 'No watchdog is left behind.' );
+	}
+
+	public function test_a_crashed_batch_resumes_from_its_saved_state_and_counts_as_a_failure() {
+		$seen_failures = null;
+		Jobs::register(
+			'crash',
+			array(
+				'callback' => function ( array $state ) use ( &$seen_failures ) {
+					$seen_failures = get_option( 'perflinks_job_crash' )['failures'];
+					$step          = (int) ( $state['step'] ?? 0 ) + 1;
+					return array(
+						'state'    => array( 'step' => $step ),
+						'done'     => $step >= 3,
+						'progress' => array(
+							'done'  => $step,
+							'total' => 3,
+						),
+					);
+				},
+			)
+		);
+		Jobs::start( 'crash' );
+		do_action( 'perflinks_job_crash' );
+		$this->crash( 'crash' );
+
+		do_action( 'perflinks_job_crash' );
+
+		$status = Jobs::status( 'crash' );
+		$this->assertSame( 1, $seen_failures, 'The crash was counted before the next batch ran.' );
+		$this->assertSame( 2, $status['progress']['done'], 'Resumed from step 1, not from the start.' );
+		$this->assertSame( self::CRASHED, $status['last_error'] );
+		$this->assertTrue( $status['running'] );
+	}
+
+	public function test_three_failures_in_a_row_stop_the_job_and_a_crash_counts() {
+		$this->throw_on = array( 1 );
+		Jobs::start( 'three' );
+		$this->crash( 'three' );
+		$this->batch(); // Crash (1), then this batch throws (2).
+		$this->assertTrue( Jobs::status( 'three' )['running'] );
+
+		$this->crash( 'three' ); // Crash (3).
+		$this->batch();
+
+		$status = Jobs::status( 'three' );
+		$this->assertFalse( $status['running'] );
+		$this->assertSame( self::CRASHED, $status['last_error'] );
+		$this->assertSame( 1, $this->calls, 'A stopped job runs no more batches.' );
+	}
+
+	public function test_network_deactivation_unschedules_the_events_on_every_site() {
+		if ( ! is_multisite() ) {
+			$this->markTestSkipped( 'Needs a multisite run: bin/check --gate runs the multisite suite.' );
+		}
+		$site = self::factory()->blog->create();
+		Jobs::start( 'three' );
+		switch_to_blog( $site );
+		Jobs::start( 'three' );
+		restore_current_blog();
+
+		Jobs::deactivate( true );
+
+		$this->assertFalse( wp_next_scheduled( 'perflinks_job_three' ) );
+		switch_to_blog( $site );
+		$this->assertFalse( wp_next_scheduled( 'perflinks_job_three' ) );
+		restore_current_blog();
 	}
 
 	public function test_the_lock_window_follows_the_time_limit() {
@@ -291,5 +389,18 @@ class JobsTest extends WP_UnitTestCase {
 		$option         = get_option( 'perflinks_job_three' );
 		$option['lock'] = $time;
 		update_option( 'perflinks_job_three', $option, false );
+	}
+
+	/**
+	 * What a batch that died leaves behind: its lock, stale, and only the watchdog due.
+	 *
+	 * @param string $name The job.
+	 */
+	private function crash( string $name ): void {
+		$option         = get_option( Jobs::PREFIX . $name );
+		$option['lock'] = time() - ( Jobs::DEFAULT_TIME_LIMIT + Jobs::LOCK_GRACE + 1 );
+		update_option( Jobs::PREFIX . $name, $option, false );
+		wp_clear_scheduled_hook( Jobs::PREFIX . $name );
+		wp_schedule_single_event( time(), Jobs::PREFIX . $name );
 	}
 }
