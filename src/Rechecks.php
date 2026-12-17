@@ -84,6 +84,8 @@ final class Rechecks {
 			$done += count( $due ) - count( Scanner::check_links( $due, $deadline ) );
 		} else {
 			self::schedule();
+			// The job ends: a settle point for the email about new broken links (F9).
+			Notifier::maybe_send();
 		}
 		return array(
 			'state'    => array( 'done' => $done ),
@@ -178,6 +180,9 @@ final class Rechecks {
 		$updated = $links->update_check( $link_id, $fields );
 		if ( $updated && null !== $fields['next_check'] ) {
 			self::schedule_by( (string) $fields['next_check'] );
+		}
+		if ( $updated && 'broken' === $fields['status'] && 'broken' !== ( $link['status'] ?? '' ) ) {
+			Notifier::add( $link_id );
 		}
 		return $updated;
 	}

@@ -335,6 +335,24 @@ final class Links {
 	}
 
 	/**
+	 * Of these links, the ones still broken and not ignored, by id, in one query (the F9 email).
+	 *
+	 * @param int[] $ids Link ids.
+	 * @return array<int, array<string, mixed>>
+	 */
+	public function broken_among( array $ids ): array {
+		global $wpdb;
+		$ids = array_values( array_filter( array_map( 'intval', $ids ) ) );
+		if ( ! $ids ) {
+			return array();
+		}
+		$in   = implode( ', ', array_fill( 0, count( $ids ), '%d' ) );
+		$sql  = "SELECT id, url FROM %i WHERE id IN ({$in}) AND status = 'broken' AND ignored = 0 ORDER BY id ASC";
+		$rows = $this->quietly( fn() => $wpdb->get_results( $wpdb->prepare( $sql, Lifecycle::links_table(), ...$ids ), ARRAY_A ) ); // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $sql is fixed text and placeholders built above.
+		return is_array( $rows ) ? $rows : array();
+	}
+
+	/**
 	 * One page of links not ignored, for the results screen, in two queries (the rows and their total).
 	 * The filter: `statuses` (none: every status), `search` (in the URL and the link text), `type` (a
 	 * post type, or `menus`), and `by_failure` (newest first failure first; otherwise newest check first).

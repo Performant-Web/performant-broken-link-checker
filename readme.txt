@@ -22,9 +22,10 @@ Performant Broken Link Checker is in development and not yet released.
 
 = 0.1.0 =
 * In development.
+* Email me about new broken links (off by default): once a scan's rechecks have settled, one email lists the links that are newly broken (at most 20 named, the rest counted) with a link to Tools → Broken Links; never one email per link. A link that works again before then is left out. If the email cannot be sent, it is tried again at the next scan or recheck.
 * Deleting the plugin removes its two tables, its options, transients and scheduled events, on every site of a network, unless "Keep data when the plugin is deleted" (beside Scan now, off by default) is ticked on that site. Posts are never touched.
 * A scan that resumes after a failed batch does not check again the links it already checked, so one failure is never counted twice toward "broken".
-* A weekly scan, on by default: it runs a week after activation and then every week, never at activation, and can be switched off with "Scan automatically every week" beside Scan now. Beside it, "Email me about new broken links" (off) and the address to send to (the site's admin email by default); the email itself comes in a later release.
+* A weekly scan, on by default: it runs a week after activation and then every week, never at activation, and can be switched off with "Scan automatically every week" beside Scan now. Beside it, "Email me about new broken links" (off) and the address to send to (the site's admin email by default).
 * A status line on Tools → Broken Links (the last scan, links, broken, could not verify) and a warning when the link or place limit is reached, with the fix. Copy diagnostics at the bottom of the screen, and the same facts in Site Health → Info: versions, tables against their caps, the last scan, the jobs and the settings in effect, with no links, link text, post titles or ignore-list entries.
 * The links and places tables, created on activation (on every site of a network), with caps of 50,000 links and 200,000 places (filters `perflinks_max_links` and `perflinks_max_places`).
 * A published post's links (and a menu's custom links) are re-read when it is saved, with no HTTP request and at most three queries; drafts, private, trashed and deleted posts lose their places. Post types: every public type except attachments (filter `perflinks_post_types`).

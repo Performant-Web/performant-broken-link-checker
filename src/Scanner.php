@@ -104,6 +104,7 @@ final class Scanner {
 		if ( $status['running'] ) {
 			self::record_last_scan( Jobs::state( self::JOB ), true );
 			Rechecks::schedule();
+			Notifier::maybe_send();
 		}
 	}
 
@@ -135,6 +136,7 @@ final class Scanner {
 			self::record_last_scan( $state, false );
 			// The rechecks event did nothing while the scan ran; schedule it for what is due now.
 			Rechecks::schedule();
+			Notifier::maybe_send();
 		}
 		return array(
 			'state'    => $state,
