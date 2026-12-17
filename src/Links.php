@@ -117,6 +117,65 @@ final class Links {
 	}
 
 	/**
+	 * Replace one object's places with the links found in it now, in at most three statements and no
+	 * separate COUNT (SPEC §8): delete its places, store the new URLs, store the places. Each insert checks
+	 * its cap inside the statement and is left out whole when it would pass the cap.
+	 *
+	 * @param string                                                            $object_type `post` or `menu_item`.
+	 * @param int                                                               $object_id   The object's id.
+	 * @param array<int, array{url: string, field: string, link_text?: string}> $places      In document order.
+	 */
+	public function replace_object( string $object_type, int $object_id, array $places ): void {
+		global $wpdb;
+		$where            = array(
+			'object_type' => $object_type,
+			'object_id'   => $object_id,
+		);
+		$deleted          = $this->quietly( fn() => $wpdb->delete( Lifecycle::places_table(), $where, array( '%s', '%d' ) ) );
+		$this->row_counts = array();
+		$by_hash          = array();
+		foreach ( $places as $place ) {
+			$by_hash[ sha1( (string) $place['url'] ) ] = (string) $place['url'];
+		}
+		if ( false === $deleted || ! $by_hash ) {
+			return;
+		}
+		[ $rows, $values ] = $this->link_rows( $by_hash );
+		$sql               = 'INSERT IGNORE INTO %i (url_hash, url, host, kind) SELECT * FROM (' . $this->union( $rows, array( 'url_hash', 'url', 'host', 'kind' ) ) . ') v WHERE (SELECT COUNT(*) FROM %i) + %d <= %d';
+		$this->quietly( fn() => $wpdb->query( $wpdb->prepare( $sql, Lifecycle::links_table(), ...array_merge( $values, array( Lifecycle::links_table(), count( $by_hash ), $this->max( 'links' ) ) ) ) ) ); // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $sql is fixed text and placeholders built above.
+
+		$rows   = array();
+		$values = array();
+		foreach ( array_values( $places ) as $order => $place ) {
+			$rows[] = '(%s, %s, %s, %d)';
+			array_push( $values, sha1( (string) $place['url'] ), substr( (string) $place['field'], 0, 40 ), mb_substr( (string) ( $place['link_text'] ?? '' ), 0, 200 ), $order );
+		}
+		$sql  = 'INSERT INTO %i (link_id, object_type, object_id, field, link_text) SELECT l.id, %s, %d, v.field, v.link_text FROM ('
+			. $this->union( $rows, array( 'url_hash', 'field', 'link_text', 'n' ) )
+			. ') v JOIN %i l ON l.url_hash = v.url_hash WHERE (SELECT COUNT(*) FROM %i) + %d <= %d ORDER BY v.n';
+		$args = array_merge( array( Lifecycle::places_table(), substr( $object_type, 0, 20 ), $object_id ), $values, array( Lifecycle::links_table(), Lifecycle::places_table(), count( $places ), $this->max( 'places' ) ) );
+		$this->quietly( fn() => $wpdb->query( $wpdb->prepare( $sql, ...$args ) ) ); // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $sql is fixed text and placeholders built above.
+	}
+
+	/**
+	 * Placeholder rows as a derived table: `SELECT … AS name UNION ALL SELECT …`.
+	 *
+	 * @param string[] $rows    Rows such as `(%s, %d)`.
+	 * @param string[] $columns The derived table's column names.
+	 */
+	private function union( array $rows, array $columns ): string {
+		$first = explode( ', ', trim( $rows[0], '()' ) );
+		foreach ( $columns as $i => $column ) {
+			$first[ $i ] .= ' AS ' . $column;
+		}
+		$selects = array( 'SELECT ' . implode( ', ', $first ) );
+		foreach ( array_slice( $rows, 1 ) as $row ) {
+			$selects[] = 'SELECT ' . trim( $row, '()' );
+		}
+		return implode( ' UNION ALL ', $selects );
+	}
+
+	/**
 	 * One link row.
 	 *
 	 * @param int $id Link id.
@@ -217,17 +276,26 @@ final class Links {
 	 */
 	private function insert_links( array $by_hash ): void {
 		global $wpdb;
-		$home   = strtolower( (string) wp_parse_url( home_url(), PHP_URL_HOST ) );
-		$rows   = array();
-		$values = array();
-		foreach ( $by_hash as $hash => $url ) {
-			$host   = strtolower( (string) wp_parse_url( $url, PHP_URL_HOST ) );
-			$rows[] = '(%s, %s, %s, %s)';
-			array_push( $values, $hash, $url, substr( $host, 0, 191 ), ( '' === $host || $home === $host ) ? 'internal' : 'external' );
-		}
+		[ $rows, $values ]          = $this->link_rows( $by_hash );
 		$sql                        = 'INSERT IGNORE INTO %i (url_hash, url, host, kind) VALUES ' . implode( ', ', $rows );
 		$inserted                   = $this->quietly( fn() => $wpdb->query( $wpdb->prepare( $sql, Lifecycle::links_table(), ...$values ) ) ); // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $sql is fixed text and placeholders built above.
 		$this->row_counts['links'] += (int) $inserted;
+	}
+
+	/**
+	 * Placeholder rows and values for new links: hash, URL, host and kind.
+	 *
+	 * @param array<string, string> $by_hash sha1 => URL.
+	 * @return array{0: string[], 1: array<int, string>}
+	 */
+	private function link_rows( array $by_hash ): array {
+		$rows   = array();
+		$values = array();
+		foreach ( $by_hash as $hash => $url ) {
+			$rows[] = '(%s, %s, %s, %s)';
+			array_push( $values, $hash, $url, substr( strtolower( (string) wp_parse_url( $url, PHP_URL_HOST ) ), 0, 191 ), Extractor::kind( $url ) );
+		}
+		return array( $rows, $values );
 	}
 
 	/**

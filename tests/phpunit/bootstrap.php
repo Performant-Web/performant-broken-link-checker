@@ -60,3 +60,17 @@ function perflinks_drop_tables() {
 		$wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}{$perflinks_table}" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.SchemaChange -- Test clean-up of our own tables.
 	}
 }
+
+/**
+ * Install the plugin's tables as real tables. Links::replace_object() names a table twice in one
+ * statement (the cap check), which MySQL refuses for temporary tables. Creating a table commits the
+ * open transaction, so call this in set_up() and drop the tables after parent::tear_down() rolls back.
+ *
+ * @param WP_UnitTestCase $test The running test.
+ */
+function perflinks_install_real_tables( $test ) {
+	remove_filter( 'query', array( $test, '_create_temporary_tables' ) );
+	remove_filter( 'query', array( $test, '_drop_temporary_tables' ) );
+	perflinks_drop_tables();
+	Performant\BrokenLinkChecker\Lifecycle::install();
+}
