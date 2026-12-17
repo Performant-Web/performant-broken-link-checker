@@ -359,6 +359,31 @@ final class Links {
 	}
 
 	/**
+	 * One page of links for the WP-CLI list, each with its places counted, in the screen's failing order:
+	 * newest first failure first, then id; links that never failed after them, newest check first.
+	 *
+	 * @param string[] $statuses        Statuses to include; none for every status.
+	 * @param bool     $include_ignored Whether ignored links are included.
+	 * @param int      $limit           Rows per page.
+	 * @param int      $offset          Rows to skip.
+	 * @return array<int, array<string, mixed>>
+	 */
+	public function export_page( array $statuses, bool $include_ignored, int $limit, int $offset ): array {
+		global $wpdb;
+		$where  = array( $include_ignored ? '1 = 1' : 'l.ignored = 0' );
+		$values = array( Lifecycle::places_table(), Lifecycle::links_table() );
+		if ( $statuses ) {
+			$where[] = 'l.status IN (' . implode( ', ', array_fill( 0, count( $statuses ), '%s' ) ) . ')';
+			array_push( $values, ...array_values( array_map( 'strval', $statuses ) ) );
+		}
+		array_push( $values, max( 0, $limit ), max( 0, $offset ) );
+		$sql  = 'SELECT l.*, (SELECT COUNT(*) FROM %i p WHERE p.link_id = l.id) AS places FROM %i l WHERE ' . implode( ' AND ', $where )
+			. ' ORDER BY l.first_failed IS NULL, l.first_failed DESC, CASE WHEN l.first_failed IS NULL THEN l.last_checked END DESC, l.id DESC LIMIT %d OFFSET %d';
+		$rows = $this->quietly( fn() => $wpdb->get_results( $wpdb->prepare( $sql, ...$values ), ARRAY_A ) ); // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $sql is fixed text and placeholders built above.
+		return is_array( $rows ) ? $rows : array();
+	}
+
+	/**
 	 * The places of these links, in one query, with each post's title and type and each menu item's menu.
 	 *
 	 * @param int[]  $link_ids Link ids.
