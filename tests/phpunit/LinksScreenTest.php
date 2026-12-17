@@ -217,6 +217,7 @@ class LinksScreenTest extends WP_UnitTestCase {
 
 		$this->assertStringContainsString( 'The plugin&#039;s tables are missing. Deactivate and activate the plugin to create them.', $html );
 		$this->assertStringNotContainsString( 'wp-list-table', $html );
+		$this->assertStringContainsString( '<p class="perflinks-status">The plugin&#039;s tables are missing.</p>', $html );
 	}
 
 	public function test_a_page_of_fifty_rows_makes_six_queries_or_fewer() {
@@ -231,6 +232,67 @@ class LinksScreenTest extends WP_UnitTestCase {
 
 		$this->assertLessThanOrEqual( 6, $wpdb->num_queries - $before );
 		$this->assertSame( 150, substr_count( $html, 'https://example.com/' ), 'fifty rows, each URL as href, text and the checkbox label' );
+	}
+
+	public function test_the_status_line_shows_the_last_scan_and_the_counts_without_ignored_rows() {
+		$this->link( 'https://example.com/b1', 'broken' );
+		$this->link( 'https://example.com/b2', 'broken' );
+		$this->link( 'https://example.com/u1', 'unverified' );
+		$this->link( 'https://example.com/ok', 'ok' );
+		$this->link( 'https://example.com/ignored', 'broken', array( 'ignored' => 1 ) );
+
+		$this->assertStringContainsString( '<p class="perflinks-status">No scan has run yet · 4 links · 2 broken · 1 could not verify</p>', $this->render() );
+
+		update_option(
+			Scanner::LAST_SCAN,
+			array(
+				'started'   => '2026-05-04 10:00:00',
+				'finished'  => '2026-05-04 10:05:00',
+				'cancelled' => true,
+			)
+		);
+		$date = wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), strtotime( '2026-05-04 10:05:00 UTC' ) );
+		$this->assertStringContainsString( '<p class="perflinks-status">Last scan: ' . esc_html( $date ) . ' (cancelled) · 4 links · 2 broken · 1 could not verify</p>', $this->render() );
+	}
+
+	public function test_at_the_link_cap_a_warning_names_the_filter() {
+		$filter = static fn() => 3;
+		add_filter( 'perflinks_max_links', $filter );
+		$this->link( 'https://example.com/1', 'ok' );
+		$this->link( 'https://example.com/2', 'ok' );
+		$html = $this->render();
+		$this->assertStringNotContainsString( 'The link limit is reached', $html );
+
+		$this->link( 'https://example.com/3', 'ok' );
+		$html = $this->render();
+		remove_filter( 'perflinks_max_links', $filter );
+
+		$this->assertStringContainsString( 'The link limit is reached (3 of 3 links): new links are not being found. Ignore sites you don&#039;t need checked, or raise the limit with the perflinks_max_links filter.', $html );
+	}
+
+	public function test_the_screen_has_the_copy_diagnostics_box_and_the_script_only_there() {
+		$html = $this->render();
+		$this->assertStringContainsString( '<textarea id="perflinks-diagnostics" class="large-text code" rows="16" readonly>### WordPress', $html );
+		$this->assertStringContainsString( 'aria-live="polite"', $html );
+
+		LinksScreen::enqueue( 'index.php' );
+		$this->assertFalse( wp_script_is( LinksScreen::COPY_SCRIPT, 'enqueued' ) );
+		LinksScreen::enqueue( 'tools_page_performant-broken-link-checker' );
+		$this->assertTrue( wp_script_is( LinksScreen::COPY_SCRIPT, 'enqueued' ) );
+		wp_dequeue_script( LinksScreen::COPY_SCRIPT );
+	}
+
+	public function test_the_status_line_and_box_add_at_most_two_queries_to_the_table() {
+		global $wpdb;
+		$post_id = self::factory()->post->create();
+		for ( $i = 0; $i < 60; $i++ ) {
+			$this->link( "https://example.com/{$i}", 'broken', array( 'first_failed' => '2026-01-01 00:00:00' ), array( 'post', $post_id, "Link {$i}" ) );
+		}
+		$this->render();
+
+		$before = $wpdb->num_queries;
+		$this->render();
+		$this->assertLessThanOrEqual( 6, $wpdb->num_queries - $before );
 	}
 
 	/**

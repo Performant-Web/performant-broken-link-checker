@@ -145,6 +145,15 @@ final class LinksTable extends \WP_List_Table {
 	}
 
 	/**
+	 * Rows per status, once prepare_items() has read them; for the status line.
+	 *
+	 * @return array<string, int>
+	 */
+	public function counts(): array {
+		return $this->counts;
+	}
+
+	/**
 	 * Read the counts, one page of rows and their places.
 	 */
 	public function prepare_items(): void {

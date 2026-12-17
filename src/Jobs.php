@@ -87,7 +87,7 @@ final class Jobs {
 	 * A job's status.
 	 *
 	 * @param string $name The job.
-	 * @return array{running: bool, progress: array{done: int, total: int}, started: ?int, finished: ?int, last_error: string, cancelled: bool}
+	 * @return array{running: bool, progress: array{done: int, total: int}, started: ?int, finished: ?int, last_error: string, cancelled: bool, failures: int}
 	 */
 	public static function status( string $name ): array {
 		$name   = sanitize_key( $name );
@@ -99,6 +99,7 @@ final class Jobs {
 			'finished'   => $record['finished'],
 			'last_error' => $record['last_error'],
 			'cancelled'  => $record['cancelled'],
+			'failures'   => (int) $record['failures'],
 		);
 	}
 

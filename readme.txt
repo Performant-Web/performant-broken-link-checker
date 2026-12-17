@@ -22,6 +22,7 @@ Performant Broken Link Checker is in development and not yet released.
 
 = 0.1.0 =
 * In development.
+* A status line on Tools → Broken Links (the last scan, links, broken, could not verify) and a warning when the link or place limit is reached, with the fix. Copy diagnostics at the bottom of the screen, and the same facts in Site Health → Info: versions, tables against their caps, the last scan, the jobs and the settings in effect, with no links, link text, post titles or ignore-list entries.
 * The links and places tables, created on activation (on every site of a network), with caps of 50,000 links and 200,000 places (filters `perflinks_max_links` and `perflinks_max_places`).
 * A published post's links (and a menu's custom links) are re-read when it is saved, with no HTTP request and at most three queries; drafts, private, trashed and deleted posts lose their places. Post types: every public type except attachments (filter `perflinks_post_types`).
 * Checker: a name that does not resolve is Could not resolve (broken after rechecks); a name with only an IPv6 address, or one that resolves to a private address, is not checked (unverified), so our own limits never make a site broken.

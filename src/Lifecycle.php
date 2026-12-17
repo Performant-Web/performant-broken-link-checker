@@ -154,17 +154,15 @@ KEY object (object_type,object_id)
 	}
 
 	/**
-	 * Whether both tables exist on the current site. Two cheap queries; for the status line and Repair.
+	 * Whether both tables exist on the current site. One cheap query; for the status line and Repair.
 	 */
 	public static function tables_exist(): bool {
 		global $wpdb;
 		$suppress = $wpdb->suppress_errors( true );
-		$exists   = true;
-		foreach ( array( self::links_table(), self::places_table() ) as $table ) {
-			// SELECT rather than SHOW TABLES, which can't see the temporary tables the test suite makes.
-			$wpdb->get_var( $wpdb->prepare( 'SELECT 1 FROM %i LIMIT 1', $table ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Our own table; an existence probe is not cached.
-			$exists = $exists && '' === $wpdb->last_error;
-		}
+		// SELECT rather than SHOW TABLES, which can't see the temporary tables the test suite makes. LIMIT 0
+		// reads no row, and the query fails if either table is missing.
+		$wpdb->get_var( $wpdb->prepare( 'SELECT 1 FROM %i, %i LIMIT 0', self::links_table(), self::places_table() ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Our own tables; an existence probe is not cached.
+		$exists = '' === $wpdb->last_error;
 		$wpdb->suppress_errors( $suppress );
 		return $exists;
 	}

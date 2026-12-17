@@ -478,6 +478,7 @@ final class Links {
 	 * @return string[] `links`, `places`, both or neither.
 	 */
 	public function at_cap(): array {
+		$this->count_both();
 		return array_values(
 			array_filter(
 				array( 'links', 'places' ),
@@ -538,11 +539,27 @@ final class Links {
 	}
 
 	/**
+	 * Both tables' rows in one query, unless both are counted already: the screen's cap check.
+	 */
+	private function count_both(): void {
+		global $wpdb;
+		if ( isset( $this->row_counts['links'], $this->row_counts['places'] ) ) {
+			return;
+		}
+		$row              = $this->quietly( fn() => $wpdb->get_row( $wpdb->prepare( 'SELECT (SELECT COUNT(*) FROM %i) AS links, (SELECT COUNT(*) FROM %i) AS places', Lifecycle::links_table(), Lifecycle::places_table() ), ARRAY_A ) );
+		$row              = is_array( $row ) ? $row : array();
+		$this->row_counts = array(
+			'links'  => (int) ( $row['links'] ?? 0 ),
+			'places' => (int) ( $row['places'] ?? 0 ),
+		);
+	}
+
+	/**
 	 * Rows in a table, counted on first use.
 	 *
 	 * @param string $table `links` or `places`.
 	 */
-	private function count_rows( string $table ): int {
+	public function count_rows( string $table ): int {
 		global $wpdb;
 		if ( ! isset( $this->row_counts[ $table ] ) ) {
 			$name                       = 'links' === $table ? Lifecycle::links_table() : Lifecycle::places_table();
@@ -556,7 +573,7 @@ final class Links {
 	 *
 	 * @param string $table `links` or `places`.
 	 */
-	private function max( string $table ): int {
+	public function max( string $table ): int {
 		if ( 'links' === $table ) {
 			/**
 			 * The most links stored (SPEC §7 Caps).
