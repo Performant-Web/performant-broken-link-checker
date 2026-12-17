@@ -79,8 +79,11 @@ final class HostThrottle {
 	 * Orders links round-robin by host, keeping each host's own order, so one host's links are not
 	 * checked back to back.
 	 *
-	 * @param list<array{host: string}> $links The links due in a batch.
-	 * @return list<array{host: string}>
+	 * @template T of array{host: string}
+	 * @param array[] $links The links due in a batch, each with a `host`.
+	 * @return array[]
+	 * @phpstan-param list<T> $links
+	 * @phpstan-return list<T>
 	 */
 	public function order( array $links ): array {
 		$by_host = array();

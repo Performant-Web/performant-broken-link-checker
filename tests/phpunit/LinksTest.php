@@ -123,6 +123,15 @@ class LinksTest extends WP_UnitTestCase {
 		$this->assertCount( 1, $this->links->due( 1, '2026-01-15 00:00:00' ) );
 	}
 
+	public function test_after_id_skips_ignored_rows_and_orders_by_id() {
+		$ids = array_values( $this->links->upsert_many( array( 'https://example.com/1', 'https://example.com/2', 'https://example.com/3', 'https://example.com/4' ) ) );
+		$this->links->update_check( $ids[2], array( 'ignored' => 1 ) );
+
+		$this->assertSame( array( $ids[1], $ids[3] ), array_map( 'intval', array_column( $this->links->after_id( $ids[0], 10 ), 'id' ) ) );
+		$this->assertSame( array( $ids[0] ), array_map( 'intval', array_column( $this->links->after_id( 0, 1 ), 'id' ) ) );
+		$this->assertSame( 3, $this->links->count_checkable() );
+	}
+
 	public function test_update_check_writes_known_fields_only_and_counts_per_status() {
 		$ids = array_values( $this->links->upsert_many( array( 'https://example.com/1', 'https://example.com/2', 'https://example.com/3' ) ) );
 
