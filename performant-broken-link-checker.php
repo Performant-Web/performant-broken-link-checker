@@ -36,4 +36,5 @@ require_once __DIR__ . '/src/Autoloader.php';
 Performant\BrokenLinkChecker\Autoloader::register( __DIR__ . '/src' );
 
 register_activation_hook( __FILE__, array( Performant\BrokenLinkChecker\Lifecycle::class, 'activate' ) );
+register_deactivation_hook( __FILE__, array( Performant\BrokenLinkChecker\Jobs::class, 'deactivate' ) );
 add_action( 'plugins_loaded', array( Performant\BrokenLinkChecker\Plugin::class, 'boot' ) );
