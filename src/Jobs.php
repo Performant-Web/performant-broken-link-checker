@@ -12,7 +12,9 @@ namespace Performant\BrokenLinkChecker;
  *
  * Generic: it knows nothing about links. Each job keeps one option, `perflinks_job_<name>` (autoload off), holding its
  * state, progress and lock; each batch is a single WP-Cron event, `perflinks_job_<name>`, and the next one is scheduled
- * as soon as a batch ends. Registering a job only adds a hook, so a page load runs no job code and no query.
+ * as soon as a batch ends. While a batch runs, a watchdog event sits on the same hook, due after its lock goes stale:
+ * WP-Cron removes an event before it fires, so a batch that dies (fatal, memory, killed request) would otherwise leave
+ * nothing scheduled. Registering a job only adds a hook, so a page load runs no job code and no query.
  */
 final class Jobs {
 
@@ -24,6 +26,9 @@ final class Jobs {
 
 	/** Failed batches in a row that stop a job. */
 	public const MAX_FAILURES = 3;
+
+	/** The last error when a batch never returned and left its lock behind. */
+	private const CRASHED = 'A batch stopped without finishing (a fatal error, a memory limit or a killed request).';
 
 	/**
 	 * Registered jobs, by name.
@@ -71,6 +76,8 @@ final class Jobs {
 		$record['running'] = true;
 		$record['started'] = time();
 		$record['state']   = $state;
+		// The lock is an option, not an atomic lock: two batches overlap only if WP-Cron fires the event twice
+		// within the grace period, which lock_is_fresh() guards against. That is acceptable for resumable batches.
 		self::save( $name, $record );
 		self::schedule( $name );
 		return true;
@@ -179,14 +186,24 @@ final class Jobs {
 		if ( ! $record['running'] || $record['cancelled'] || self::lock_is_fresh( $record, $job['time_limit'] ) ) {
 			return;
 		}
+		// A lock left behind means the batch that took it never returned: count it as a failed batch, then resume.
+		if ( (int) $record['lock'] > 0 ) {
+			$record = self::failed( $record, self::CRASHED );
+			if ( ! $record['running'] ) {
+				$record['lock'] = 0;
+				self::finish( $name, $record );
+				return;
+			}
+		}
 		$record['lock'] = time();
 		self::save( $name, $record );
+		self::watch( $name, $job['time_limit'] );
 
 		try {
 			$result = call_user_func( $job['callback'], $record['state'], microtime( true ) + $job['time_limit'] );
 			$record = self::succeeded( $record, is_array( $result ) ? $result : array() );
 		} catch ( \Throwable $error ) {
-			$record = self::failed( $record, $error );
+			$record = self::failed( $record, $error->getMessage() );
 		}
 		$record['lock'] = 0;
 
@@ -195,12 +212,7 @@ final class Jobs {
 			$record['running']   = false;
 			$record['cancelled'] = true;
 		}
-		self::save( $name, $record );
-		if ( $record['running'] ) {
-			self::schedule( $name );
-		} else {
-			wp_clear_scheduled_hook( self::PREFIX . $name );
-		}
+		self::finish( $name, $record );
 	}
 
 	/**
@@ -236,14 +248,15 @@ final class Jobs {
 	}
 
 	/**
-	 * The record after a batch threw: the state saved before it is kept, so the next batch resumes from it.
+	 * The record after a batch failed (it threw, or it never returned): the state saved before it is kept, so the next
+	 * batch resumes from it.
 	 *
-	 * @param array<string, mixed> $record The job's record.
-	 * @param \Throwable           $error  What the batch threw.
+	 * @param array<string, mixed> $record  The job's record.
+	 * @param string               $message Why the batch failed, in plain words.
 	 * @return array<string, mixed>
 	 */
-	private static function failed( array $record, \Throwable $error ): array {
-		$record['last_error'] = $error->getMessage();
+	private static function failed( array $record, string $message ): array {
+		$record['last_error'] = $message;
 		$record['failures']   = (int) $record['failures'] + 1;
 		if ( $record['failures'] >= self::MAX_FAILURES ) {
 			$record['running']  = false;
@@ -277,6 +290,31 @@ final class Jobs {
 	private static function lock_is_fresh( array $record, int $time_limit ): bool {
 		$lock = (int) $record['lock'];
 		return $lock > 0 && time() - $lock < $time_limit + self::LOCK_GRACE;
+	}
+
+	/**
+	 * Save the record, drop the batch's watchdog, and schedule the next batch if the job is still running.
+	 *
+	 * @param string               $name   The job.
+	 * @param array<string, mixed> $record The record.
+	 */
+	private static function finish( string $name, array $record ): void {
+		self::save( $name, $record );
+		wp_clear_scheduled_hook( self::PREFIX . $name );
+		if ( $record['running'] ) {
+			self::schedule( $name );
+		}
+	}
+
+	/**
+	 * Schedule the watchdog for a batch that is starting: due once its lock is stale, so a batch that dies is resumed.
+	 *
+	 * @param string $name       The job.
+	 * @param int    $time_limit The job's time limit.
+	 */
+	private static function watch( string $name, int $time_limit ): void {
+		wp_clear_scheduled_hook( self::PREFIX . $name );
+		wp_schedule_single_event( time() + $time_limit + self::LOCK_GRACE + 1, self::PREFIX . $name );
 	}
 
 	/**
