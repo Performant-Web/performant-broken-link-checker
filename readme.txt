@@ -22,6 +22,7 @@ Performant Broken Link Checker is in development and not yet released.
 
 = 0.1.0 =
 * In development.
+* An event log, kept on the site: each link check (the host, the code and the time, never the page's path or query string) and each scan or recheck job's end, cancel or failure. The newest 200 are kept, in one option that is not loaded on every page.
 * Email me about new broken links (off by default): once a scan's rechecks have settled, one email lists the links that are newly broken (at most 20 named, the rest counted) with a link to Tools → Broken Links; never one email per link. A link that works again before then is left out. If the email cannot be sent, it is tried again at the next scan or recheck.
 * Deleting the plugin removes its two tables, its options, transients and scheduled events, on every site of a network, unless "Keep data when the plugin is deleted" (beside Scan now, off by default) is ticked on that site. Posts are never touched.
 * A scan that resumes after a failed batch does not check again the links it already checked, so one failure is never counted twice toward "broken".

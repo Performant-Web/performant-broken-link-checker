@@ -8,6 +8,7 @@
 namespace Performant\BrokenLinkChecker\Tests;
 
 use Performant\BrokenLinkChecker\Checker;
+use Performant\BrokenLinkChecker\EventLog;
 use WP_Error;
 use WP_UnitTestCase;
 
@@ -35,6 +36,8 @@ class CheckerTest extends WP_UnitTestCase {
 
 	public function set_up(): void {
 		parent::set_up();
+		EventLog::reset();
+		delete_option( EventLog::OPTION );
 		add_filter( 'pre_http_request', array( $this, 'respond' ), 10, 3 );
 	}
 
@@ -304,5 +307,41 @@ class CheckerTest extends WP_UnitTestCase {
 		$this->responses = array( self::response( 405 ), self::response( 200, array(), str_repeat( 'a', 70000 ) ) );
 
 		$this->assertSame( 65536, strlen( Checker::check( self::PUBLIC_URL )['body'] ) );
+	}
+
+	/**
+	 * An IP-literal host, so the test needs no DNS; the issue's example.com would be resolved by core first.
+	 */
+	public function test_a_check_logs_one_request_by_host_without_path_or_query() {
+		$this->responses = array(
+			self::response( 301, array( 'Location' => 'https://93.184.215.14/c/d?token=secret' ) ),
+			self::response( 200 ),
+		);
+
+		Checker::check( 'https://93.184.215.14/a/b?token=secret' );
+		EventLog::flush();
+
+		$log = EventLog::recent( 10 );
+		$this->assertCount( 1, $log );
+		$this->assertSame( 'request', $log[0]['type'] );
+		$this->assertSame( '93.184.215.14', $log[0]['host'] );
+		$this->assertSame( 200, $log[0]['code'] );
+		$this->assertSame( 'HEAD, 1 redirect', $log[0]['note'] );
+		$stored = (string) wp_json_encode( get_option( EventLog::OPTION ) );
+		foreach ( array( 'token', 'secret', '/a/b', '/c/d' ) as $part ) {
+			$this->assertStringNotContainsString( $part, $stored );
+		}
+	}
+
+	public function test_a_refused_check_logs_its_error_code() {
+		$this->responses = array( self::response( 200 ) );
+
+		Checker::check( 'https://10.0.0.1/x' );
+		EventLog::flush();
+
+		$entry = EventLog::recent( 1 )[0];
+		$this->assertSame( '10.0.0.1', $entry['host'] );
+		$this->assertSame( 0, $entry['code'] );
+		$this->assertSame( 'perflinks_refused', $entry['note'] );
 	}
 }

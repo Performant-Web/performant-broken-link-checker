@@ -58,7 +58,20 @@ final class Checker {
 		$result['final_url'] = $current;
 		$result['redirects'] = $redirects;
 		$result['ms']        = (int) round( ( microtime( true ) - $started ) * 1000 );
+		self::log( $url, $result );
 		return $result;
+	}
+
+	/**
+	 * One event-log entry for a check: the host only, never the path or query string (SPEC §7 Requests).
+	 *
+	 * @param string               $url    The URL checked.
+	 * @param array<string, mixed> $result What check() returns.
+	 */
+	private static function log( string $url, array $result ): void {
+		$count = count( $result['redirects'] );
+		$note  = $result['error_code'] ?? sprintf( '%s, %d %s', $result['method'], $count, 1 === $count ? 'redirect' : 'redirects' );
+		EventLog::add( 'request', (string) wp_parse_url( $url, PHP_URL_HOST ), $result['code'], $result['ms'], $note );
 	}
 
 	/**
