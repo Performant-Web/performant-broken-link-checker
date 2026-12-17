@@ -90,6 +90,7 @@ final class Scanner {
 				'total'    => 0,
 				'throttle' => array(),
 				'trigger'  => sanitize_key( $trigger ),
+				'since'    => gmdate( 'Y-m-d H:i:s' ),
 			)
 		);
 	}
@@ -231,7 +232,8 @@ final class Scanner {
 	}
 
 	/**
-	 * Checking: the links carried from the last batch, then the next ones by id, at most 25.
+	 * Checking: the links carried from the last batch, then the next ones by id, at most 25. A link this
+	 * scan already checked is not checked again when a batch is replayed; it counts as done.
 	 *
 	 * @param array<string, mixed> $state    The scan's state.
 	 * @param float                $deadline When the batch must end, as a microtime.
@@ -240,21 +242,46 @@ final class Scanner {
 	private static function check_batch( array $state, float $deadline ): array {
 		$carry = array_values( (array) ( $state['carry'] ?? array() ) );
 		$fresh = ( new Links() )->after_id( (int) $state['after'], self::LINKS_PER_RUN - count( $carry ) );
-		$batch = array_merge( $carry, $fresh );
-		if ( ! $batch ) {
+		if ( ! $carry && ! $fresh ) {
 			$state['finished'] = true;
 			return $state;
 		}
-		self::$throttle = HostThrottle::from_state( (array) ( $state['throttle'] ?? array() ), self::$clock, self::$sleep );
-		$left           = self::check_links( $batch, $deadline );
+		$since   = (string) ( $state['since'] ?? '' );
+		$batch   = array();
+		$skipped = 0;
+		foreach ( $fresh as $link ) {
+			if ( self::checked_since( $link, $since ) ) {
+				++$skipped;
+			} else {
+				$batch[] = $link;
+			}
+		}
+		$batch = array_merge( $carry, $batch );
+		$left  = array();
+		if ( $batch ) {
+			self::$throttle    = HostThrottle::from_state( (array) ( $state['throttle'] ?? array() ), self::$clock, self::$sleep );
+			$left              = self::check_links( $batch, $deadline );
+			$state['throttle'] = self::$throttle->state();
+		}
 
-		$state['throttle'] = self::$throttle->state();
-		$state['carry']    = $left;
-		$state['done']     = (int) $state['done'] + count( $batch ) - count( $left );
+		$state['carry'] = $left;
+		$state['done']  = (int) $state['done'] + count( $batch ) - count( $left ) + $skipped;
 		if ( $fresh ) {
 			$state['after'] = (int) end( $fresh )['id'];
 		}
 		return $state;
+	}
+
+	/**
+	 * Whether this scan already checked the link: its last_checked is at or after the scan's start. Without
+	 * a start (a state saved before 'since' existed) nothing is skipped. Counting it again would turn one
+	 * failure into two, and the +1 hour recheck would be skipped (SPEC §5.1, Must never 1).
+	 *
+	 * @param array<string, mixed> $link  The link row.
+	 * @param string               $since The scan's start, UTC Y-m-d H:i:s, or ''.
+	 */
+	private static function checked_since( array $link, string $since ): bool {
+		return '' !== $since && ! empty( $link['last_checked'] ) && (string) $link['last_checked'] >= $since;
 	}
 
 	/**
