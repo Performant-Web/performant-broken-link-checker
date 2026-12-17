@@ -37,6 +37,13 @@ class SiteHealthTest extends WP_UnitTestCase {
 		$section = $info[ SiteHealth::SECTION ];
 		$this->assertSame( 'Performant Broken Link Checker', $section['label'] );
 		$fields = array_column( $section['fields'], 'value', 'label' );
-		$this->assertSame( $sections[ Diagnostics::PLUGIN ] + array( 'Problems' => 'None found.' ), $fields );
+		$this->assertSame(
+			$sections[ Diagnostics::PLUGIN ] + array(
+				'Problems'      => 'None found.',
+				'Recent events' => implode( "\n", $sections[ Diagnostics::LOG ] ),
+			),
+			$fields
+		);
+		$this->assertSame( 'No events yet.', $fields['Recent events'] );
 	}
 }

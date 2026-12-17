@@ -19,6 +19,7 @@ final class Diagnostics {
 	public const PLUGIN    = 'Performant Broken Link Checker';
 	public const PLUGINS   = 'Plugins';
 	public const PROBLEMS  = 'Problems';
+	public const LOG       = 'Log';
 
 	/**
 	 * The data access.
@@ -65,6 +66,7 @@ final class Diagnostics {
 			self::PLUGIN    => $this->plugin(),
 			self::PLUGINS   => $this->plugins(),
 			self::PROBLEMS  => $this->problems(),
+			self::LOG       => EventLog::lines( 20 ),
 		);
 	}
 
@@ -77,6 +79,8 @@ final class Diagnostics {
 			$lines[] = '### ' . $section;
 			if ( self::PROBLEMS === $section ) {
 				$lines = array_merge( $lines, $facts ? array_values( $facts ) : array( 'None found.' ) );
+			} elseif ( self::LOG === $section ) {
+				$lines = array_merge( $lines, $facts );
 			} else {
 				foreach ( $facts as $label => $value ) {
 					$lines[] = $label . ': ' . $value;
