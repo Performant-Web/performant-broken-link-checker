@@ -258,7 +258,11 @@ check_e2e() {
 		skip Playwright "this image has no browsers (oldest-supported)"
 		return 0
 	fi
+	# PHPUnit runs as root and can be the first to make these folders; the specs write
+	# there as the web server user, and fail when they can't (performant-cron-manager#346).
 	step playwright playwright.log "rm -rf /tmp/perfcron-e2e && mkdir -p /tmp/perfcron-e2e && chown www-data /tmp/perfcron-e2e &&
+		mkdir -p /var/www/html/wp-content/mu-plugins /var/www/html/wp-content/uploads &&
+		chown -R www-data:www-data /var/www/html/wp-content/mu-plugins /var/www/html/wp-content/uploads &&
 		runuser -u www-data -- env HOME=/tmp/perfcron-e2e WP_ARTIFACTS_PATH=/tmp/perfcron-e2e \
 			WP_BASE_URL=\"\$(runuser -u www-data -- wp option get home)\" PERFLINKS_WP_ROOT=/var/www/html PERFCRON_BROWSER_CHANNEL=chromium \
 			node_modules/.bin/playwright test --reporter=list ${CI:+--retries=1} ${E2E_OPTIONS:-} $specs"
