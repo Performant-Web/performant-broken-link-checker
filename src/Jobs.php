@@ -96,6 +96,29 @@ final class Jobs {
 	}
 
 	/**
+	 * A job's saved state: what its callback returned last, or what start() was given.
+	 *
+	 * @param string $name The job.
+	 * @return array<string, mixed>
+	 */
+	public static function state( string $name ): array {
+		return (array) self::load( sanitize_key( $name ) )['state'];
+	}
+
+	/**
+	 * Record why a job could not start, for its status. The job is left as it is.
+	 *
+	 * @param string $name    The job.
+	 * @param string $message The reason, in plain words.
+	 */
+	public static function record_error( string $name, string $message ): void {
+		$name                 = sanitize_key( $name );
+		$record               = self::load( $name );
+		$record['last_error'] = $message;
+		self::save( $name, $record );
+	}
+
+	/**
 	 * Cancel a job: the next batch sees the flag and does nothing, and its event is unscheduled.
 	 *
 	 * @param string $name The job.

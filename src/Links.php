@@ -227,6 +227,32 @@ final class Links {
 	}
 
 	/**
+	 * Links not ignored with an id above $after_id, by id: the scan's checking order.
+	 *
+	 * @param int $after_id The last id already read.
+	 * @param int $limit    At most this many rows.
+	 * @return array<int, array<string, mixed>>
+	 */
+	public function after_id( int $after_id, int $limit ): array {
+		global $wpdb;
+		$rows = $this->quietly(
+			fn() => $wpdb->get_results(
+				$wpdb->prepare( 'SELECT * FROM %i WHERE ignored = 0 AND id > %d ORDER BY id ASC LIMIT %d', Lifecycle::links_table(), $after_id, max( 0, $limit ) ),
+				ARRAY_A
+			)
+		);
+		return is_array( $rows ) ? $rows : array();
+	}
+
+	/**
+	 * Links not ignored: the scan's total.
+	 */
+	public function count_checkable(): int {
+		global $wpdb;
+		return (int) $this->quietly( fn() => $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM %i WHERE ignored = 0', Lifecycle::links_table() ) ) );
+	}
+
+	/**
 	 * Rows per status, for the tabs and the status line.
 	 *
 	 * @return array<string, int> Status => rows; statuses with no rows are absent.
