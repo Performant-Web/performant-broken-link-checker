@@ -44,6 +44,11 @@ final class SiteHealth {
 			'value' => $problems ? implode( "\n", $problems ) : 'None found.',
 		);
 
+		$fields['recent_events'] = array(
+			'label' => 'Recent events',
+			'value' => implode( "\n", $sections[ Diagnostics::LOG ] ),
+		);
+
 		$info                  = (array) $info;
 		$info[ self::SECTION ] = array(
 			'label'  => __( 'Performant Broken Link Checker', 'performant-broken-link-checker' ),

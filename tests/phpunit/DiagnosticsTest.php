@@ -8,6 +8,7 @@
 namespace Performant\BrokenLinkChecker\Tests;
 
 use Performant\BrokenLinkChecker\Diagnostics;
+use Performant\BrokenLinkChecker\EventLog;
 use Performant\BrokenLinkChecker\IgnoreList;
 use Performant\BrokenLinkChecker\Jobs;
 use Performant\BrokenLinkChecker\Lifecycle;
@@ -27,6 +28,8 @@ class DiagnosticsTest extends WP_UnitTestCase {
 
 	public function tear_down() {
 		delete_option( IgnoreList::OPTION );
+		delete_option( EventLog::OPTION );
+		EventLog::reset();
 		perflinks_drop_tables();
 		parent::tear_down();
 	}
@@ -100,6 +103,42 @@ class DiagnosticsTest extends WP_UnitTestCase {
 
 		$this->assertStringContainsString( "Tables present: no\n", $text );
 		$this->assertStringContainsString( "### Problems\nThe plugin's tables are missing: deactivate and activate the plugin to create them.", $text );
+	}
+
+	public function test_the_log_section_has_the_newest_20_entries_newest_first() {
+		for ( $i = 1; $i <= 25; $i++ ) {
+			EventLog::add( 'job', '', 0, 0, 'scan finished: ' . $i . ' of 25 done' );
+		}
+		EventLog::flush();
+
+		$log = ( new Diagnostics() )->sections()[ Diagnostics::LOG ];
+
+		$this->assertCount( 20, $log );
+		$this->assertStringContainsString( 'scan finished: 25 of 25 done', $log[0] );
+		$this->assertStringContainsString( 'scan finished: 6 of 25 done', $log[19] );
+		$this->assertMatchesRegularExpression( '/### Log\n\d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC  job  -  0 ms  scan finished: 25 of 25 done\n/', ( new Diagnostics() )->text() );
+	}
+
+	public function test_an_empty_log_says_so() {
+		$this->assertSame( array( 'No events yet.' ), ( new Diagnostics() )->sections()[ Diagnostics::LOG ] );
+		$this->assertStringContainsString( "### Log\nNo events yet.\n", ( new Diagnostics() )->text() );
+	}
+
+	public function test_a_request_shows_internal_or_external_and_never_the_other_sites_host() {
+		$home = (string) get_option( 'home' );
+		update_option( 'home', 'https://mysite.test' );
+		EventLog::add( 'request', 'other.example', 404, 12, 'HEAD, 0 redirects' );
+		EventLog::add( 'request', 'mysite.test', 200, 5, 'HEAD, 0 redirects' );
+		EventLog::flush();
+
+		$log = implode( "\n", ( new Diagnostics() )->sections()[ Diagnostics::LOG ] );
+
+		$this->assertStringContainsString( '  request  200  5 ms  internal, HEAD, 0 redirects', $log );
+		$this->assertStringContainsString( '  request  404  12 ms  external, HEAD, 0 redirects', $log );
+		$this->assertStringNotContainsString( 'other.example', $log );
+		$this->assertStringNotContainsString( 'mysite.test', $log );
+		$this->assertStringNotContainsString( 'other.example', ( new Diagnostics() )->text() );
+		update_option( 'home', $home );
 	}
 
 	public function test_a_cap_and_a_stopped_scan_are_problems() {

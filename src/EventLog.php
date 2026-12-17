@@ -73,6 +73,36 @@ final class EventLog {
 	}
 
 	/**
+	 * The newest entries as lines for Copy diagnostics and Site Health, newest first:
+	 * `<time> UTC  <type>  <code>  <ms> ms  <note>`. A request names only `internal` (this site's host) or
+	 * `external`, never the other site's host, so the lines carry no address (CORE C8).
+	 *
+	 * @param int $n How many.
+	 * @return list<string> The lines, or `No events yet.` when the log is empty.
+	 */
+	public static function lines( int $n ): array {
+		$home  = (string) wp_parse_url( (string) get_option( 'home' ), PHP_URL_HOST );
+		$lines = array();
+		foreach ( self::recent( $n ) as $entry ) {
+			$type = (string) ( $entry['type'] ?? '' );
+			$code = (int) ( $entry['code'] ?? 0 );
+			$note = (string) ( $entry['note'] ?? '' );
+			if ( 'request' === $type ) {
+				$note = ( (string) ( $entry['host'] ?? '' ) === $home ? 'internal' : 'external' ) . ', ' . $note;
+			}
+			$lines[] = sprintf(
+				'%s UTC  %s  %s  %d ms  %s',
+				(string) ( $entry['t'] ?? '' ),
+				$type,
+				0 === $code ? '-' : (string) $code,
+				(int) ( $entry['ms'] ?? 0 ),
+				$note
+			);
+		}
+		return $lines ? $lines : array( 'No events yet.' );
+	}
+
+	/**
 	 * A message with the query string removed from every URL in it.
 	 *
 	 * @param string $message The message.
