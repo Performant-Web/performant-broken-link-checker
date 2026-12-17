@@ -1,0 +1,335 @@
+<?php
+/**
+ * The row and bulk actions of the results screen (SPEC §6 F5).
+ *
+ * @package Performant\BrokenLinkChecker
+ */
+
+namespace Performant\BrokenLinkChecker\Tests;
+
+use Performant\BrokenLinkChecker\Admin\LinkActionPages;
+use Performant\BrokenLinkChecker\Admin\LinkActions;
+use Performant\BrokenLinkChecker\Admin\LinksScreen;
+use Performant\BrokenLinkChecker\Admin\LinksTable;
+use Performant\BrokenLinkChecker\IgnoreList;
+use Performant\BrokenLinkChecker\Links;
+use Performant\BrokenLinkChecker\Rechecks;
+use RuntimeException;
+use WP_UnitTestCase;
+use WPDieException;
+
+/**
+ * Covers Admin\LinkActions and Admin\LinkActionPages.
+ */
+class LinkActionsTest extends WP_UnitTestCase {
+
+	private const OLD = 'https://example.com/old';
+
+	/**
+	 * HTTP requests made during a test.
+	 *
+	 * @var string[]
+	 */
+	private array $requests = array();
+
+	public function set_up() {
+		parent::set_up();
+		perflinks_install_real_tables( $this );
+		$admin = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		if ( is_multisite() ) {
+			grant_super_admin( $admin );
+		}
+		wp_set_current_user( $admin );
+		set_current_screen( 'tools_page_performant-broken-link-checker' );
+		add_filter( 'wp_redirect', array( $this, 'stop_redirect' ) );
+		add_filter( 'pre_http_request', array( $this, 'record_request' ), 10, 3 );
+		$_GET     = array();
+		$_POST    = array();
+		$_REQUEST = array();
+	}
+
+	public function tear_down() {
+		$_GET               = array();
+		$_POST              = array();
+		$_REQUEST           = array();
+		LinkActions::$error = '';
+		remove_filter( 'wp_redirect', array( $this, 'stop_redirect' ) );
+		remove_filter( 'pre_http_request', array( $this, 'record_request' ) );
+		wp_clear_scheduled_hook( Rechecks::EVENT );
+		delete_option( IgnoreList::OPTION );
+		parent::tear_down();
+		perflinks_drop_tables();
+	}
+
+	public function test_edit_url_changes_the_post_and_redirects_back_with_the_count() {
+		$post_id = $this->post_with( self::OLD );
+		$id      = $this->id( self::OLD );
+
+		$location = $this->call(
+			array(
+				'action'            => 'edit',
+				'link'              => (string) $id,
+				'status'            => 'failing',
+				's'                 => 'old',
+				'paged'             => '2',
+				'perflinks_confirm' => '1',
+				'new_url'           => 'https://example.com/new',
+				'_wpnonce'          => wp_create_nonce( 'perflinks_link_' . $id ),
+			)
+		);
+
+		$this->assertStringContainsString( 'status=failing', $location );
+		$this->assertStringContainsString( 's=old', $location );
+		$this->assertStringContainsString( 'paged=2', $location );
+		$this->assertStringContainsString( 'href="https://example.com/new"', get_post_field( 'post_content', $post_id ) );
+		$this->assertNotEmpty( wp_get_post_revisions( $post_id ) );
+		$this->assertStringContainsString( 'Updated 1 post. Each has a revision you can restore.', $this->notice() );
+	}
+
+	public function test_a_bad_new_url_returns_to_the_edit_page_with_the_message_and_what_was_typed() {
+		$post_id = $this->post_with( self::OLD );
+		$id      = $this->id( self::OLD );
+		$before  = get_post_field( 'post_content', $post_id );
+
+		$result = $this->call(
+			array(
+				'action'            => 'edit',
+				'link'              => (string) $id,
+				'perflinks_confirm' => '1',
+				'new_url'           => 'javascript:alert(1)',
+				'_wpnonce'          => wp_create_nonce( 'perflinks_link_' . $id ),
+			)
+		);
+
+		$this->assertSame( '', $result, 'No redirect: the edit page is drawn again.' );
+		ob_start();
+		LinkActionPages::render();
+		$html = (string) ob_get_clean();
+		$this->assertStringContainsString( 'Enter a web address starting with http:// or https://.', $html );
+		$this->assertStringContainsString( 'value="javascript:alert(1)"', $html );
+		$this->assertSame( $before, get_post_field( 'post_content', $post_id ) );
+	}
+
+	public function test_the_edit_and_unlink_pages_name_the_posts_and_change_nothing() {
+		$post_id = $this->post_with( self::OLD, 'Has the old link' );
+		$id      = $this->id( self::OLD );
+		$before  = get_post_field( 'post_content', $post_id );
+
+		foreach ( array( 'edit', 'unlink' ) as $action ) {
+			$this->assertSame( '', $this->call( array( 'action' => $action, 'link' => (string) $id ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+			ob_start();
+			LinkActionPages::render();
+			$html = (string) ob_get_clean();
+			$this->assertStringContainsString( 'Has the old link', $html );
+			$this->assertStringContainsString( 'name="perflinks_confirm"', $html );
+		}
+		$this->assertSame( $before, get_post_field( 'post_content', $post_id ) );
+	}
+
+	public function test_bulk_unlink_removes_the_anchors_in_every_post_once_confirmed() {
+		$one = $this->post_with( self::OLD );
+		$two = $this->post_with( 'https://example.com/other' );
+		$ids = array( (string) $this->id( self::OLD ), (string) $this->id( 'https://example.com/other' ) );
+
+		$this->call(
+			array(
+				'action'                => 'unlink',
+				'link'                  => $ids,
+				'perflinks_confirm'     => '1',
+				LinkActions::BULK_FIELD => wp_create_nonce( LinkActions::BULK_NONCE ),
+			)
+		);
+
+		$this->assertStringNotContainsString( '<a ', get_post_field( 'post_content', $one ) );
+		$this->assertStringNotContainsString( '<a ', get_post_field( 'post_content', $two ) );
+		$this->assertStringContainsString( 'Updated 2 posts.', $this->notice() );
+	}
+
+	public function test_recheck_sets_next_check_and_schedules_the_event_with_no_request() {
+		$links = new Links();
+		$a     = $this->stored( 'https://example.com/a', 'broken' );
+		$b     = $this->stored( 'https://example.com/b', 'broken' );
+
+		$this->call(
+			array(
+				'action2'               => 'recheck',
+				'action'                => '-1',
+				'link'                  => array( (string) $a, (string) $b ),
+				LinkActions::BULK_FIELD => wp_create_nonce( LinkActions::BULK_NONCE ),
+			)
+		);
+
+		$this->assertNotEmpty( $links->get( $a )['next_check'] );
+		$this->assertNotEmpty( $links->get( $b )['next_check'] );
+		$this->assertNotFalse( wp_next_scheduled( Rechecks::EVENT ) );
+		$this->assertLessThanOrEqual( time(), wp_next_scheduled( Rechecks::EVENT ) );
+		$this->assertSame( array(), $this->requests );
+		$this->assertStringContainsString( 'Recheck queued for 2 links. Results appear in a minute or two.', $this->notice() );
+	}
+
+	public function test_not_broken_adds_the_url_to_the_ignore_list() {
+		$id = $this->stored( self::OLD, 'broken' );
+
+		$this->call( array( 'action' => 'not_broken', 'link' => (string) $id, '_wpnonce' => wp_create_nonce( 'perflinks_link_' . $id ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+
+		$this->assertSame( array( self::OLD ), IgnoreList::all()['urls'] );
+		$this->assertSame( 1, (int) ( new Links() )->get( $id )['ignored'] );
+	}
+
+	public function test_update_to_final_replaces_the_url_and_shows_only_on_redirected_rows() {
+		$post_id = $this->post_with( self::OLD );
+		$id      = $this->id( self::OLD );
+		$row     = array( 'id' => $id, 'status' => 'broken', 'final_url' => '' ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+		$this->assertArrayNotHasKey( 'update_final', LinkActions::row_actions( $row, array() ) );
+		$row = array( 'id' => $id, 'status' => 'redirected', 'final_url' => 'https://example.com/final' ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+		$this->assertStringContainsString( 'Update links to https://example.com/final', LinkActions::row_actions( $row, array() )['update_final'] );
+
+		( new Links() )->update_check( $id, array( 'status' => 'redirected', 'final_url' => 'https://example.com/final' ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+		$this->call( array( 'action' => 'update_final', 'link' => (string) $id, '_wpnonce' => wp_create_nonce( 'perflinks_link_' . $id ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+
+		$this->assertStringContainsString( 'href="https://example.com/final"', get_post_field( 'post_content', $post_id ) );
+	}
+
+	public function test_the_table_has_the_row_and_bulk_actions() {
+		$this->stored( self::OLD, 'broken' );
+		$_GET  = array( 'status' => 'broken' );
+		$table = new LinksTable( new Links() );
+		$table->prepare_items();
+		ob_start();
+		$table->display();
+		$html = (string) ob_get_clean();
+
+		foreach ( array( 'Edit URL', 'Unlink', 'Recheck', 'Not broken' ) as $label ) {
+			$this->assertStringContainsString( '>' . $label . '</a>', $html );
+		}
+		$this->assertStringNotContainsString( 'Update links to', $html );
+		$this->assertStringContainsString( '<option value="recheck">Recheck</option>', $html );
+		$this->assertStringContainsString( 'name="link[]"', $html );
+		$this->assertStringContainsString( 'name="' . LinkActions::BULK_FIELD . '"', $html );
+	}
+
+	public function test_a_bad_nonce_or_an_editor_gets_403_and_nothing_changes() {
+		$post_id = $this->post_with( self::OLD );
+		$id      = $this->id( self::OLD );
+		$before  = get_post_field( 'post_content', $post_id );
+		$unlink  = array(
+			'action'            => 'unlink',
+			'link'              => (string) $id,
+			'perflinks_confirm' => '1',
+			'_wpnonce'          => 'bad',
+		);
+
+		$this->assertSame( 403, $this->call( $unlink ) );
+		$this->assertSame( 403, $this->call( array( 'action' => 'recheck', 'link' => array( (string) $id ), LinkActions::BULK_FIELD => 'bad' ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+		$this->assertSame( 403, $this->call( array( 'action' => 'unlink', 'link' => array( (string) $id ) ) ), 'Bulk Unlink shows its page only with the nonce.' ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'editor' ) ) );
+		$unlink['_wpnonce'] = wp_create_nonce( 'perflinks_link_' . $id );
+		$this->assertSame( 403, $this->call( $unlink ) );
+		$this->assertSame( 403, $this->call( array( 'action' => 'not_broken', 'link' => (string) $id, '_wpnonce' => wp_create_nonce( 'perflinks_link_' . $id ) ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+
+		$this->assertSame( $before, get_post_field( 'post_content', $post_id ) );
+		$this->assertSame( 0, IgnoreList::count() );
+		$this->assertSame( 0, (int) ( new Links() )->get( $id )['ignored'] );
+	}
+
+	/**
+	 * Throw the redirect's address instead of sending it, so the handler stops before exit.
+	 *
+	 * @param string $location The address.
+	 * @throws RuntimeException Always.
+	 */
+	public function stop_redirect( $location ) {
+		throw new RuntimeException( esc_url_raw( (string) $location ) );
+	}
+
+	/**
+	 * Record an HTTP request and answer it without the network.
+	 *
+	 * @param false|array<string, mixed> $pre  The short-circuit.
+	 * @param array<string, mixed>       $args The request's arguments.
+	 * @param string                     $url  The URL.
+	 * @return array<string, mixed>
+	 */
+	public function record_request( $pre, $args, $url ) {
+		$this->requests[] = (string) $url;
+		return array(
+			'headers'  => array(),
+			'body'     => '',
+			'response' => array(
+				'code'    => 200,
+				'message' => 'OK',
+			),
+			'cookies'  => array(),
+		);
+	}
+
+	/**
+	 * Call LinkActions::handle() with this request (POST when it confirms).
+	 *
+	 * @param array<string, string|string[]> $request The arguments.
+	 * @return string|int The redirect's address, the wp_die() code, or empty when it returned.
+	 */
+	private function call( array $request ) {
+		$_REQUEST = $request;
+		$_POST    = isset( $request['perflinks_confirm'] ) ? $request : array();
+		$_GET     = isset( $request['perflinks_confirm'] ) ? array() : $request;
+		try {
+			LinkActions::handle();
+		} catch ( RuntimeException $e ) {
+			return $e->getMessage();
+		} catch ( WPDieException $e ) {
+			return (int) $e->getCode();
+		}
+		return '';
+	}
+
+	/**
+	 * The notice left for the next page.
+	 */
+	private function notice(): string {
+		ob_start();
+		LinkActionPages::render_notice();
+		return (string) ob_get_clean();
+	}
+
+	/**
+	 * A published post with one link; its places are stored on save.
+	 *
+	 * @param string $url   The link.
+	 * @param string $title The title.
+	 * @return int The post's id.
+	 */
+	private function post_with( string $url, string $title = 'A post' ): int {
+		return self::factory()->post->create(
+			array(
+				'post_title'   => $title,
+				'post_content' => '<!-- wp:paragraph --><p>See <a href="' . $url . '">the page</a>.</p><!-- /wp:paragraph -->',
+			)
+		);
+	}
+
+	/**
+	 * A link stored with a status and no place.
+	 *
+	 * @param string $url    The URL.
+	 * @param string $status The status.
+	 */
+	private function stored( string $url, string $status ): int {
+		$links = new Links();
+		$id    = $links->upsert_many( array( $url ) )[ $url ];
+		$links->update_check( $id, array( 'status' => $status ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+		return $id;
+	}
+
+	/**
+	 * The id stored for a URL.
+	 *
+	 * @param string $url A normalised URL.
+	 */
+	private function id( string $url ): int {
+		$found = ( new Links() )->find_by_urls( array( $url ) );
+		$this->assertNotEmpty( $found, "No link stored for {$url}." );
+		return (int) $found[0]['id'];
+	}
+}

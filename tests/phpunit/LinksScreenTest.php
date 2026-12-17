@@ -230,7 +230,7 @@ class LinksScreenTest extends WP_UnitTestCase {
 		$html   = $this->render_table();
 
 		$this->assertLessThanOrEqual( 6, $wpdb->num_queries - $before );
-		$this->assertSame( 100, substr_count( $html, 'https://example.com/' ), 'fifty rows, each URL as href and text' );
+		$this->assertSame( 150, substr_count( $html, 'https://example.com/' ), 'fifty rows, each URL as href, text and the checkbox label' );
 	}
 
 	/**

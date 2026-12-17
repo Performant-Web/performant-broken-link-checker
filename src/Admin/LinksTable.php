@@ -181,6 +181,7 @@ final class LinksTable extends \WP_List_Table {
 	 */
 	public function get_columns(): array {
 		return array(
+			'cb'           => '<input type="checkbox">',
 			'url'          => __( 'URL', 'performant-broken-link-checker' ),
 			'status'       => __( 'Status', 'performant-broken-link-checker' ),
 			'places'       => __( 'Where it appears', 'performant-broken-link-checker' ),
@@ -225,6 +226,7 @@ final class LinksTable extends \WP_List_Table {
 		if ( 'top' !== $which ) {
 			return;
 		}
+		wp_nonce_field( LinkActions::BULK_NONCE, LinkActions::BULK_FIELD, false );
 		$options = array( '' => __( 'All places', 'performant-broken-link-checker' ) );
 		foreach ( Places::post_types() as $type ) {
 			$object           = get_post_type_object( $type );
@@ -259,14 +261,39 @@ final class LinksTable extends \WP_List_Table {
 	}
 
 	/**
-	 * The URL; an external one opens in a new tab.
+	 * The bulk actions (SPEC §6 F5): bulk fixes are free (Decision 9).
+	 *
+	 * @return array<string, string>
+	 */
+	protected function get_bulk_actions(): array {
+		return array(
+			'recheck'    => __( 'Recheck', 'performant-broken-link-checker' ),
+			'unlink'     => __( 'Unlink', 'performant-broken-link-checker' ),
+			'not_broken' => __( 'Not broken', 'performant-broken-link-checker' ),
+		);
+	}
+
+	/**
+	 * The row's checkbox.
+	 *
+	 * @param array<string, mixed> $item The row.
+	 */
+	protected function column_cb( $item ): string {
+		/* translators: %s: a link's URL. */
+		$label = sprintf( __( 'Select %s', 'performant-broken-link-checker' ), (string) $item['url'] );
+		return sprintf( '<input type="checkbox" name="link[]" value="%d" aria-label="%s">', (int) $item['id'], esc_attr( $label ) );
+	}
+
+	/**
+	 * The URL, with the row's actions; an external one opens in a new tab.
 	 *
 	 * @param array<string, mixed> $item The row.
 	 */
 	protected function column_url( $item ): string {
 		$url    = (string) $item['url'];
 		$target = 'external' === $item['kind'] ? ' target="_blank" rel="noopener noreferrer"' : '';
-		return sprintf( '<a href="%s"%s>%s</a>', esc_url( $url ), $target, esc_html( $url ) );
+		$html   = sprintf( '<a href="%s"%s>%s</a>', esc_url( $url ), $target, esc_html( $url ) );
+		return $html . $this->row_actions( LinkActions::row_actions( $item, $this->places[ (int) $item['id'] ] ?? array() ) );
 	}
 
 	/**

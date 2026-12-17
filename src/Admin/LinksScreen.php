@@ -56,6 +56,7 @@ final class LinksScreen {
 		);
 		if ( $hook ) {
 			add_action( 'load-' . $hook, array( Lifecycle::class, 'maybe_upgrade' ) );
+			add_action( 'load-' . $hook, array( LinkActions::class, 'handle' ) );
 		}
 	}
 
@@ -76,6 +77,11 @@ final class LinksScreen {
 		echo '<div class="wrap"><h1>' . esc_html__( 'Broken Links', 'performant-broken-link-checker' ) . '</h1>';
 		if ( ! Lifecycle::tables_exist() ) {
 			echo '<div class="notice notice-error"><p>' . esc_html__( "The plugin's tables are missing. Deactivate and activate the plugin to create them.", 'performant-broken-link-checker' ) . '</p></div></div>';
+			return;
+		}
+		LinkActionPages::render_notice();
+		if ( LinkActionPages::render() ) {
+			echo '</div>';
 			return;
 		}
 		ScanControls::render();
