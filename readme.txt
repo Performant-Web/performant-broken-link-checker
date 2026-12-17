@@ -13,6 +13,11 @@ Finds the links that are really broken. No false alarms, no database strain, no 
 
 Performant Broken Link Checker is in development and not yet released.
 
+= WP-CLI =
+
+* `wp performant-links scan` runs a scan in the shell, with a progress bar: the same job, batches and one-request-per-host limit as Scan now. It ends with the links checked and how many are broken or could not be verified.
+* `wp performant-links list --status=<status> --format=table|json|csv` lists links. The status is `broken` (the default), `server_error`, `failing`, `unverified`, `redirected`, `ok`, `unchecked` or `all` (which also lists ignored links). Fields: id, url, status, code, reason, first_failed, last_checked, places. On a network, `--url` picks the site.
+
 == Changelog ==
 
 = 0.1.0 =
@@ -30,3 +35,4 @@ Performant Broken Link Checker is in development and not yet released.
 * Scan now and Cancel on Tools → Broken Links, beside the last scan's date. While a scan runs, the screen shows "Finding links…" or "Checked 12 of 40 links", updated every 5 seconds, and reloads when it ends. Both buttons work without JavaScript. A scan contacts other sites only when you start one.
 * Editor (no screen yet): change a link's URL, unlink it (its text and markup stay), or update it to the address it permanently redirects to, in every post that has it. Only posts you can edit and that keep revisions are changed, and the content before the edit is kept as a revision; blocks stay valid. Menu links are not changed here (edit them in Appearance → Menus). The new URL is checked at the next scan or recheck.
 * Ignore list: links and sites that are never checked or contacted. A site covers its subdomains (`example.com` covers `www.example.com`). Add and remove entries on the Ignored tab of Tools → Broken Links; at most 1,000 links and 1,000 sites.
+* WP-CLI: `wp performant-links scan` and `wp performant-links list --status=<status> --format=table|json|csv`.
