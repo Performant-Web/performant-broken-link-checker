@@ -139,6 +139,7 @@ final class Jobs {
 			$record['cancelled'] = true;
 			$record['finished']  = time();
 			self::save( $name, $record );
+			self::log( $name, 'cancelled', $record );
 		}
 		wp_clear_scheduled_hook( self::PREFIX . $name );
 	}
@@ -190,6 +191,7 @@ final class Jobs {
 		// A lock left behind means the batch that took it never returned: count it as a failed batch, then resume.
 		if ( (int) $record['lock'] > 0 ) {
 			$record = self::failed( $record, self::CRASHED );
+			self::log( $name, 'failed', $record );
 			if ( ! $record['running'] ) {
 				$record['lock'] = 0;
 				self::finish( $name, $record );
@@ -203,8 +205,12 @@ final class Jobs {
 		try {
 			$result = call_user_func( $job['callback'], $record['state'], microtime( true ) + $job['time_limit'] );
 			$record = self::succeeded( $record, is_array( $result ) ? $result : array() );
+			if ( ! $record['running'] ) {
+				self::log( $name, 'finished', $record );
+			}
 		} catch ( \Throwable $error ) {
 			$record = self::failed( $record, $error->getMessage() );
+			self::log( $name, 'failed', $record );
 		}
 		$record['lock'] = 0;
 
@@ -264,6 +270,20 @@ final class Jobs {
 			$record['finished'] = time();
 		}
 		return $record;
+	}
+
+	/**
+	 * One event-log entry for a job that finished, was cancelled or had a batch fail (CORE C6).
+	 *
+	 * @param string               $name   The job.
+	 * @param string               $what   finished, cancelled or failed.
+	 * @param array<string, mixed> $record The job's record after it.
+	 */
+	private static function log( string $name, string $what, array $record ): void {
+		$message = 'failed' === $what
+			? (string) $record['last_error']
+			: sprintf( '%d of %d done', $record['progress']['done'], $record['progress']['total'] );
+		EventLog::add( 'job', '', 0, 0, $name . ' ' . $what . ': ' . EventLog::clean( $message ) );
 	}
 
 	/**

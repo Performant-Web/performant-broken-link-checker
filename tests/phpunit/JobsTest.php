@@ -7,6 +7,7 @@
 
 namespace Performant\BrokenLinkChecker\Tests;
 
+use Performant\BrokenLinkChecker\EventLog;
 use Performant\BrokenLinkChecker\Jobs;
 use WP_UnitTestCase;
 
@@ -34,6 +35,8 @@ class JobsTest extends WP_UnitTestCase {
 	public function set_up() {
 		parent::set_up();
 		Jobs::reset_registry();
+		EventLog::reset();
+		delete_option( EventLog::OPTION );
 		$this->calls    = 0;
 		$this->throw_on = array();
 		Jobs::register( 'three', array( 'callback' => array( $this, 'three_batches' ) ) );
@@ -280,6 +283,12 @@ class JobsTest extends WP_UnitTestCase {
 		$this->assertFalse( $status['running'] );
 		$this->assertSame( self::CRASHED, $status['last_error'] );
 		$this->assertSame( 1, $this->calls, 'A stopped job runs no more batches.' );
+
+		EventLog::flush();
+		$this->assertSame(
+			array( 'three failed: ' . self::CRASHED, 'three failed: Batch 1 failed.', 'three failed: ' . self::CRASHED ),
+			array_column( EventLog::recent( 3 ), 'note' )
+		);
 	}
 
 	public function test_network_deactivation_unschedules_the_events_on_every_site() {
