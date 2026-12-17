@@ -106,6 +106,8 @@ class LinkCellsTest extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Each status shows its own label.
+	 *
 	 * @dataProvider status_labels
 	 *
 	 * @param string $status The status stored on the row.
