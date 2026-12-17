@@ -1,0 +1,14 @@
+{
+	"_note": "The repo's About box, kept in code (factory#317): the description is the plugin's one-liner, identical in README.md, readme.txt and the website's plugin page (website#111). Applied to the repo settings by hand until the repo-meta workflow exists.",
+	"description": "Finds the links that are really broken. No false alarms, no database strain, no account or credit card.",
+	"homepage": "https://performantweb.com/plugins/broken-link-checker",
+	"topics": [
+		"wordpress",
+		"wordpress-plugin",
+		"broken-links",
+		"link-checker",
+		"dead-links",
+		"seo",
+		"site-health"
+	]
+}

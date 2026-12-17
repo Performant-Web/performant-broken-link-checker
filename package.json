@@ -1,0 +1,31 @@
+{
+	"name": "performant-broken-link-checker",
+	"private": true,
+	"description": "Finds the links that are really broken. No false alarms, no database strain, no account or credit card.",
+	"license": "GPL-2.0-or-later",
+	"engines": {
+		"node": ">=20"
+	},
+	"scripts": {
+		"env": "wp-env",
+		"test:php": "wp-env run tests-cli --env-cwd=wp-content/plugins/performant-broken-link-checker vendor/bin/phpunit",
+		"test:e2e": "playwright test",
+		"dist": "rm -rf dist && mkdir -p dist/performant-broken-link-checker && rsync -a --exclude-from=.distignore ./ dist/performant-broken-link-checker/"
+	},
+	"devDependencies": {
+		"@playwright/test": "^1.65.2",
+		"@wordpress/e2e-test-utils-playwright": "^3.4.0",
+		"@wordpress/env": "^12.3.0",
+		"@wordpress/scripts": "^37.3.0"
+	},
+	"overrides": {
+		"ws@>=8.0.0 <8.23.0": "^8.23.2",
+		"isomorphic-git@<1.38.8": "^1.45.7",
+		"qs@<6.16.1": "^6.17.2",
+		"smol-toml@<1.9.0": "^1.9.1",
+		"js-yaml@>=5.0.0 <5.4.1": "^5.6.0",
+		"minimatch@>=7.0.0 <11.0.8": "^11.0.12",
+		"glob@>=9.0.0 <14.0.6": "^14.0.9",
+		"katex": "~0.18.2"
+	}
+}
