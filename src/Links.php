@@ -209,6 +209,62 @@ final class Links {
 	}
 
 	/**
+	 * Mark these links ignored, or not, in one statement. Their status is left as it is.
+	 *
+	 * @param int[] $ids     Link ids.
+	 * @param bool  $ignored Whether they are ignored.
+	 * @return int Rows changed.
+	 */
+	public function set_ignored( array $ids, bool $ignored ): int {
+		global $wpdb;
+		$ids = array_values( array_filter( array_map( 'intval', $ids ) ) );
+		if ( ! $ids ) {
+			return 0;
+		}
+		$in  = implode( ', ', array_fill( 0, count( $ids ), '%d' ) );
+		$sql = "UPDATE %i SET ignored = %d WHERE id IN ({$in})";
+		return (int) $this->quietly( fn() => $wpdb->query( $wpdb->prepare( $sql, Lifecycle::links_table(), $ignored ? 1 : 0, ...$ids ) ) ); // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $sql is fixed text and placeholders built above.
+	}
+
+	/**
+	 * The links with these URLs: id, url and host.
+	 *
+	 * @param string[] $urls Normalised URLs.
+	 * @return array<int, array<string, mixed>>
+	 */
+	public function find_by_urls( array $urls ): array {
+		global $wpdb;
+		$hashes = array_values( array_unique( array_map( 'sha1', array_map( 'strval', $urls ) ) ) );
+		if ( ! $hashes ) {
+			return array();
+		}
+		$in   = implode( ', ', array_fill( 0, count( $hashes ), '%s' ) );
+		$sql  = "SELECT id, url, host FROM %i WHERE url_hash IN ({$in})";
+		$rows = $this->quietly( fn() => $wpdb->get_results( $wpdb->prepare( $sql, Lifecycle::links_table(), ...$hashes ), ARRAY_A ) ); // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $sql is fixed text and placeholders built above.
+		return is_array( $rows ) ? $rows : array();
+	}
+
+	/**
+	 * The links on a host or any of its subdomains: id, url and host.
+	 *
+	 * @param string $host A lower-cased host.
+	 * @return array<int, array<string, mixed>>
+	 */
+	public function find_by_host( string $host ): array {
+		global $wpdb;
+		if ( '' === $host ) {
+			return array();
+		}
+		$rows = $this->quietly(
+			fn() => $wpdb->get_results(
+				$wpdb->prepare( 'SELECT id, url, host FROM %i WHERE host = %s OR host LIKE %s', Lifecycle::links_table(), $host, '%.' . $wpdb->esc_like( $host ) ),
+				ARRAY_A
+			)
+		);
+		return is_array( $rows ) ? $rows : array();
+	}
+
+	/**
 	 * Links due for a check: not ignored, next_check at or before $now; by next_check, then id.
 	 *
 	 * @param int    $limit At most this many rows.

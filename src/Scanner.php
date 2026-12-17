@@ -155,8 +155,12 @@ final class Scanner {
 	public static function check_links( array $links, float $deadline ): array {
 		$left     = array();
 		$external = array();
+		$ignored  = array();
 		foreach ( $links as $link ) {
-			if ( 'external' === ( $link['kind'] ?? '' ) ) {
+			if ( IgnoreList::matches( (string) $link['url'], (string) ( $link['host'] ?? '' ) ) ) {
+				// Never contacted (Must never 7); marked so the next queries leave it out.
+				$ignored[] = (int) $link['id'];
+			} elseif ( 'external' === ( $link['kind'] ?? '' ) ) {
 				$external[] = array(
 					'host' => (string) $link['host'],
 					'row'  => $link,
@@ -167,6 +171,7 @@ final class Scanner {
 				Rechecks::record( (int) $link['id'], InternalResolver::resolve( (string) $link['url'] ) );
 			}
 		}
+		( new Links() )->set_ignored( $ignored, true );
 		$throttle = self::throttle();
 		foreach ( $throttle->order( $external ) as $queued ) {
 			$host = $queued['host'];

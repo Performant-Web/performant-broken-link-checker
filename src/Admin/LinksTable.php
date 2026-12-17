@@ -7,6 +7,7 @@
 
 namespace Performant\BrokenLinkChecker\Admin;
 
+use Performant\BrokenLinkChecker\IgnoreList;
 use Performant\BrokenLinkChecker\Links;
 use Performant\BrokenLinkChecker\Places;
 use Performant\BrokenLinkChecker\Scanner;
@@ -28,6 +29,11 @@ if ( ! class_exists( 'WP_List_Table' ) ) {
 final class LinksTable extends \WP_List_Table {
 
 	public const PER_PAGE = 50;
+
+	/**
+	 * The last tab: the ignore list, which LinksScreen draws instead of rows.
+	 */
+	public const IGNORED_TAB = 'ignored';
 
 	/**
 	 * The most places listed in a row before "and N more".
@@ -120,7 +126,7 @@ final class LinksTable extends \WP_List_Table {
 	 */
 	public function current_tab(): string {
 		$tab = isset( $_GET['status'] ) ? sanitize_key( wp_unslash( $_GET['status'] ) ) : '';
-		return isset( self::tabs()[ $tab ] ) ? $tab : 'broken';
+		return isset( self::tabs()[ $tab ] ) || self::IGNORED_TAB === $tab ? $tab : 'broken';
 	}
 
 	/**
@@ -144,8 +150,11 @@ final class LinksTable extends \WP_List_Table {
 	public function prepare_items(): void {
 		$this->_column_headers = array( $this->get_columns(), array(), array() );
 		$this->counts          = $this->links->counts();
-		$statuses              = self::tabs()[ $this->current_tab() ]['statuses'];
-		$page                  = $this->links->page(
+		if ( self::IGNORED_TAB === $this->current_tab() ) {
+			return;
+		}
+		$statuses     = self::tabs()[ $this->current_tab() ]['statuses'];
+		$page         = $this->links->page(
 			array(
 				'statuses'   => $statuses,
 				'search'     => $this->search(),
@@ -155,8 +164,8 @@ final class LinksTable extends \WP_List_Table {
 			self::PER_PAGE,
 			( $this->get_pagenum() - 1 ) * self::PER_PAGE
 		);
-		$this->items           = $page['rows'];
-		$this->places          = $this->links->places_for( array_map( 'intval', array_column( $this->items, 'id' ) ), $this->type() );
+		$this->items  = $page['rows'];
+		$this->places = $this->links->places_for( array_map( 'intval', array_column( $this->items, 'id' ) ), $this->type() );
 		$this->set_pagination_args(
 			array(
 				'total_items' => $page['total'],
@@ -197,6 +206,13 @@ final class LinksTable extends \WP_List_Table {
 				esc_html( number_format_i18n( $count ) )
 			);
 		}
+		$views[ self::IGNORED_TAB ] = sprintf(
+			'<a href="%s"%s>%s <span class="count">(%s)</span></a>',
+			esc_url( add_query_arg( 'status', self::IGNORED_TAB, LinksScreen::url() ) ),
+			self::IGNORED_TAB === $this->current_tab() ? ' class="current" aria-current="page"' : '',
+			esc_html__( 'Ignored', 'performant-broken-link-checker' ),
+			esc_html( number_format_i18n( IgnoreList::count() ) )
+		);
 		return $views;
 	}
 

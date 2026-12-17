@@ -9,9 +9,11 @@ namespace Performant\BrokenLinkChecker\Tests;
 
 use Performant\BrokenLinkChecker\Admin\LinksScreen;
 use Performant\BrokenLinkChecker\Admin\LinksTable;
+use Performant\BrokenLinkChecker\IgnoreList;
 use Performant\BrokenLinkChecker\Lifecycle;
 use Performant\BrokenLinkChecker\Links;
 use Performant\BrokenLinkChecker\Scanner;
+use RuntimeException;
 use WP_UnitTestCase;
 use WPDieException;
 
@@ -37,7 +39,11 @@ class LinksScreenTest extends WP_UnitTestCase {
 	}
 
 	public function tear_down() {
-		$_GET = array();
+		$_GET     = array();
+		$_POST    = array();
+		$_REQUEST = array();
+		remove_filter( 'wp_redirect', array( $this, 'stop_redirect' ) );
+		delete_option( IgnoreList::OPTION );
 		perflinks_drop_tables();
 		parent::tear_down();
 	}
@@ -62,6 +68,82 @@ class LinksScreenTest extends WP_UnitTestCase {
 		} finally {
 			ob_end_clean();
 		}
+	}
+
+	public function test_the_ignore_handlers_add_and_remove_for_an_administrator() {
+		$id = $this->link( 'https://example.com/x', 'broken' );
+
+		$this->assertStringContainsString( 'perflinks_ignore=added', $this->post_ignore( 'handle_ignore_add', 'host', 'https://www.example.com/page' ) );
+		$this->assertSame( array( 'www.example.com' ), IgnoreList::all()['hosts'] );
+		$this->assertStringContainsString( 'perflinks_ignore=added', $this->post_ignore( 'handle_ignore_add', 'url', 'https://example.com/x' ) );
+		$this->assertSame( 1, (int) $this->links->get( $id )['ignored'] );
+		$this->assertStringContainsString( 'perflinks_ignore=invalid', $this->post_ignore( 'handle_ignore_add', 'host', 'javascript:alert(1)' ) );
+
+		$this->assertStringContainsString( 'perflinks_ignore=removed', $this->post_ignore( 'handle_ignore_remove', 'url', 'https://example.com/x' ) );
+		$this->assertSame( array(), IgnoreList::all()['urls'] );
+		$this->assertSame( 0, (int) $this->links->get( $id )['ignored'] );
+	}
+
+	public function test_the_ignore_handlers_give_403_for_an_editor_or_a_bad_nonce() {
+		$this->assertSame( 403, $this->post_ignore( 'handle_ignore_add', 'host', 'example.com', 'bad-nonce' ) );
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'editor' ) ) );
+		$this->assertSame( 403, $this->post_ignore( 'handle_ignore_add', 'host', 'example.com' ) );
+		$this->assertSame( 403, $this->post_ignore( 'handle_ignore_remove', 'host', 'example.com' ) );
+		$this->assertSame( 0, IgnoreList::count() );
+	}
+
+	public function test_the_ignored_tab_lists_the_entries_and_its_empty_state() {
+		$html = $this->render( array( 'status' => 'ignored' ) );
+		$this->assertStringContainsString( 'Ignored <span class="count">(0)</span>', $html );
+		$this->assertStringContainsString( 'Nothing is ignored. Links you mark as Not broken appear here.', $html );
+
+		IgnoreList::add_host( 'example.org' );
+		IgnoreList::add_url( 'https://example.com/old' );
+		$html = $this->render( array( 'status' => 'ignored' ) );
+
+		$this->assertStringContainsString( 'Ignored <span class="count">(2)</span>', $html );
+		$this->assertStringContainsString( '<code>example.org</code>', $html );
+		$this->assertStringContainsString( '<code>https://example.com/old</code>', $html );
+		$this->assertStringContainsString( 'value="perflinks_ignore_remove"', $html );
+		$this->assertStringContainsString( 'value="perflinks_ignore_add"', $html );
+		$this->assertStringNotContainsString( 'Search links', $html );
+	}
+
+	/**
+	 * Throw the redirect's address instead of sending it, so the handler stops before exit.
+	 *
+	 * @param string $location The address.
+	 * @throws RuntimeException Always.
+	 */
+	public function stop_redirect( $location ) {
+		throw new RuntimeException( esc_url_raw( (string) $location ) );
+	}
+
+	/**
+	 * Call an ignore-list handler as a POST.
+	 *
+	 * @param string      $handler handle_ignore_add or handle_ignore_remove.
+	 * @param string      $kind    url or host.
+	 * @param string      $value   The entry.
+	 * @param string|null $nonce   The nonce; a good one by default.
+	 * @return string|int The redirect's address, or the wp_die() code.
+	 */
+	private function post_ignore( string $handler, string $kind, string $value, ?string $nonce = null ) {
+		add_filter( 'wp_redirect', array( $this, 'stop_redirect' ) );
+		$_POST    = array(
+			'_wpnonce' => $nonce ?? wp_create_nonce( LinksScreen::IGNORE_NONCE ),
+			'kind'     => $kind,
+			'value'    => $value,
+		);
+		$_REQUEST = $_POST; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Test setup: the handler checks the nonce.
+		try {
+			LinksScreen::$handler();
+		} catch ( RuntimeException $e ) {
+			return $e->getMessage();
+		} catch ( WPDieException $e ) {
+			return (int) $e->getCode();
+		}
+		$this->fail( 'The handler neither redirected nor died.' );
 	}
 
 	public function test_tab_counts_match_the_rows_and_ignored_rows_are_in_no_tab() {
