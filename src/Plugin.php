@@ -32,6 +32,7 @@ final class Plugin {
 		Places::register();
 		Scanner::register();
 		Rechecks::register();
+		WeeklyScan::register();
 		Admin\LinksScreen::register();
 		Admin\ScanControls::register();
 		SiteHealth::register();

@@ -11,6 +11,7 @@ use Performant\BrokenLinkChecker\Admin\ScanControls;
 use Performant\BrokenLinkChecker\Jobs;
 use Performant\BrokenLinkChecker\Lifecycle;
 use Performant\BrokenLinkChecker\Scanner;
+use Performant\BrokenLinkChecker\Settings;
 use RuntimeException;
 use WP_REST_Request;
 use WP_UnitTestCase;
@@ -35,7 +36,9 @@ class ScanControlsTest extends WP_UnitTestCase {
 		remove_filter( 'wp_redirect', array( $this, 'stop_redirect' ) );
 		Jobs::cancel( Scanner::JOB );
 		delete_option( Jobs::PREFIX . Scanner::JOB );
+		delete_option( Settings::OPTION );
 		$_POST    = array();
+		$_GET     = array();
 		$_REQUEST = array();
 		wp_dequeue_script( ScanControls::SCRIPT );
 		perflinks_drop_tables();
@@ -133,10 +136,62 @@ class ScanControlsTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( 'Finding links…', $html );
 	}
 
+	public function test_saving_stores_both_switches_and_the_address() {
+		$_POST = array(
+			'perflinks_email'    => '1',
+			'perflinks_email_to' => 'links@example.org',
+		);
+		$this->assertStringContainsString( 'perflinks_notice=saved', $this->post( 'handle_settings', wp_create_nonce( ScanControls::SETTINGS_NONCE ) ) );
+
+		$this->assertFalse( Settings::get( 'weekly' ), 'An unchecked box is off.' );
+		$this->assertTrue( Settings::get( 'email' ) );
+		$this->assertSame( 'links@example.org', Settings::email_to() );
+	}
+
+	public function test_an_invalid_address_is_refused_with_the_message_and_nothing_changes() {
+		$_POST    = array(
+			'perflinks_weekly'   => '1',
+			'perflinks_email'    => '1',
+			'perflinks_email_to' => 'not-an-email',
+		);
+		$location = $this->post( 'handle_settings', wp_create_nonce( ScanControls::SETTINGS_NONCE ) );
+
+		$this->assertStringContainsString( 'perflinks_notice=invalid_email', $location );
+		$this->assertFalse( get_option( Settings::OPTION ) );
+
+		$_GET = array(
+			'perflinks_notice'   => 'invalid_email',
+			'perflinks_email_to' => 'not-an-email',
+		);
+		$html = $this->controls();
+		$this->assertStringContainsString( 'Enter a valid email address.', $html );
+		$this->assertStringContainsString( 'value="not-an-email"', $html );
+	}
+
+	public function test_saving_with_a_bad_nonce_or_as_an_editor_gets_403_and_changes_nothing() {
+		$_POST = array( 'perflinks_email' => '1' );
+		$this->assertSame( 403, $this->post( 'handle_settings', 'bad-nonce' ) );
+
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'editor' ) ) );
+		$this->assertSame( 403, $this->post( 'handle_settings', wp_create_nonce( ScanControls::SETTINGS_NONCE ) ) );
+		$this->assertFalse( get_option( Settings::OPTION ) );
+	}
+
+	public function test_the_two_checkboxes_render_beside_scan_now_with_email_unchecked_on_a_fresh_install() {
+		$html = $this->controls();
+
+		$this->assertStringContainsString( 'Scan automatically every week', $html );
+		$this->assertStringContainsString( 'Email me about new broken links', $html );
+		$this->assertMatchesRegularExpression( '/<input[^>]*name="perflinks_weekly"[^>]*checked/', $html );
+		$this->assertDoesNotMatchRegularExpression( '/<input[^>]*name="perflinks_email"[^>]*checked/', $html );
+		$this->assertStringContainsString( 'value="' . get_option( 'admin_email' ) . '"', $html );
+		$this->assertLessThan( strpos( $html, 'Scan automatically every week' ), strpos( $html, 'Scan now' ) );
+	}
+
 	/**
 	 * Call a form handler as a POST with this nonce.
 	 *
-	 * @param string $handler handle_start or handle_cancel.
+	 * @param string $handler handle_start, handle_cancel or handle_settings.
 	 * @param string $nonce   The nonce.
 	 * @return string|int The redirect's address, or the wp_die() code.
 	 */
