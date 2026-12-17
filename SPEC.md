@@ -39,7 +39,7 @@ Against **Broken Link Checker** (WPMU DEV), local engine, free:
 | Finds removed embedded videos | later | needs each provider's own check |
 | Edit a link, unlink, ignore | v0.1 | F5, F6 |
 | Checks links by itself, on a timer | v0.1: once a week | F9, Decision 8 |
-| Email and dashboard notice of new broken links | v0.1: one email; no dashboard notice (STANDARDS N1) | F9, Decision 8 |
+| Email and dashboard notice of new broken links | v0.1: one email, off until the owner switches it on; no dashboard notice (STANDARDS N1) | F9, Decision 8 |
 | Search and filter by URL and link text | v0.1 | F4 |
 | Exclude post types, categories, domains | v0.1 for domains and URLs (F6) and post types (filter); categories later | F6, §7 |
 | Multisite | v0.1, each site scans itself | §9 |
@@ -65,7 +65,7 @@ Against **Broken Link Checker** (WPMU DEV), local engine, free:
 - **F6 Ignore list.** URLs and hosts never checked; "Not broken" adds to it; editable on the screen.
 - **F7 WP-CLI.** `wp performant-links scan`, `wp performant-links list --status=<status> --format=table|json|csv`.
 - **F8 Status and support.** A status line (last scan, links, broken, could not verify, rows against the cap) and the Copy diagnostics block (CORE C8), also in Site Health → Info.
-- **F9 Weekly check and one email.** Once a week the job runner starts the same scan as F2. When a scan (automatic or manual) confirms broken links that were not broken before, the site admin gets one email listing them, with a link to the screen: never one email per link, never more than one per scan, sent through `wp_mail`. Two switches on the screen: automatic weekly scan (on), email me (on).
+- **F9 Weekly check, and one email if you want it.** Once a week the job runner starts the same scan as F2. When a scan (automatic or manual) confirms broken links that were not broken before, and the owner has switched the email on, one email lists them, with a link to the screen: never one email per link, never more than one per scan, sent through `wp_mail`. The email is **off** until the owner ticks "Email me about new broken links", which sits beside the Scan now button with its address (editable, `admin_email` by default), so it is seen before the first scan and at every visit. Two switches: automatic weekly scan (on), email me (off).
 
 **Pro (later, candidates):** choosing the schedule (daily, or after every publish), digests to other people and by post author, bulk find-and-replace of URLs, history of a link's checks, a network view on multisite, CSV export, an optional hosted scan worker.
 
@@ -104,5 +104,5 @@ Against **Broken Link Checker** (WPMU DEV), local engine, free:
 5. **Fixes are free, one link or many; choosing the schedule is Pro** (changed 12-16 by Decisions 8 and 9).
 6. **Menu:** Tools → Broken Links.
 7. **Name and slug:** "Performant Broken Link Checker", `performant-broken-link-checker`.
-8. **A weekly automatic scan and one email, free** (Mike, 12-16 18:36: "Yes I accept those recommendations as they more closely align with our brand and strategy"). The leader's free local engine checks links by itself and emails the owner. Free: one automatic scan a week, and when it finds new broken links, one email to the site admin through the site's own mail, switched off with one setting. Pro: choosing the schedule, digests to other people, history, export and the network view.
+8. **A weekly automatic scan and one email, free** (Mike, 12-16 18:36: "Yes I accept those recommendations as they more closely align with our brand and strategy"). The leader's free local engine checks links by itself and emails the owner. Free: one automatic scan a week, and when it finds new broken links, one email to the site admin through the site's own mail, off until the owner ticks a box beside Scan now (changed the same day, 20:34: "Sure broken link checker and all plugins, emails off by default, but easy to find and turn on"; factory DECISIONS row 116). The weekly scan stays on and can be switched off. Pro: choosing the schedule, digests to other people, history, export and the network view.
 9. **Bulk recheck, unlink and ignore are free** (the lead, on Mike's 18:36 invitation to move similar lines: "open to any other similar modifications to make sure the Free / Pro line is drawn in the correct place"). Ticking several rows and acting on them is basic list behaviour, and the leader offers bulk fixing; charging for it would hold a basic feature hostage (design-guidance 3). Pro keeps bulk find-and-replace of URLs across the site.
