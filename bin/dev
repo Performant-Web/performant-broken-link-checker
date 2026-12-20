@@ -201,21 +201,29 @@ url() {
 }
 
 prepare_tools() {
-	# vendor/ from the image, with the autoloader pointed at this checkout's
-	# tests (composer dump-autoload is offline). Copied again only when
-	# composer.lock changes.
+	# vendor/ for this checkout's composer.lock (factory#534). The same lock as
+	# the image's: copied from the image, with the autoloader pointed at this
+	# checkout's tests (offline). A different lock (a PR that adds or bumps a
+	# Composer package): composer install from it, which needs packagist and
+	# GitHub. Done again only when composer.lock changes.
 	in_wp <<SH
 set -eu
 cd $PLUGIN
 want=\$(sha256sum composer.lock | cut -c1-16)
 if [ "\$(cat vendor/.perflinks-lock 2>/dev/null)" != "\$want" ]; then
 	find vendor -mindepth 1 -delete
-	cp -a /opt/perfcron/vendor/. vendor/
-	COMPOSER_ALLOW_SUPERUSER=1 composer dump-autoload --quiet
+	if cmp -s composer.lock /opt/perfcron/composer.lock; then
+		cp -a /opt/perfcron/vendor/. vendor/
+		COMPOSER_ALLOW_SUPERUSER=1 composer dump-autoload --quiet
+	else
+		echo "composer.lock differs from the image's: installing it (factory#534)." >&2
+		if ! COMPOSER_ALLOW_SUPERUSER=1 composer install --no-interaction --no-progress --prefer-dist --quiet; then
+			find vendor -mindepth 1 -delete
+			echo "composer install failed: this composer.lock needs packagist.org and github.com, which this stack can't reach. On a runner, bring the stack up before the network is cut (factory#534)." >&2
+			exit 1
+		fi
+	fi
 	echo "\$want" > vendor/.perflinks-lock
-fi
-if ! cmp -s composer.lock /opt/perfcron/composer.lock; then
-	echo "Note: composer.lock differs from the image's, so vendor/ is the image's versions. The image rebuilds when composer.lock changes on main." >&2
 fi
 # node_modules/: links to the image's packages (Playwright and the e2e
 # utilities); Node follows them to /opt/perfcron/node_modules.
