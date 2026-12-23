@@ -11,12 +11,54 @@ Finds the links that are really broken. No false alarms, no database strain, no 
 
 == Description ==
 
-Performant Broken Link Checker is in development and not yet released.
+Performant Broken Link Checker finds the links in your published posts and custom menus, checks them in the background, and tells you which ones are really broken. It never calls a link broken after one failed check, or because the other site refused a robot.
+
+* **Find links:** every published post and custom menu link, and again when a post is saved, with no request to another site.
+* **Scan now:** start a scan from Tools → Broken Links. It shows its progress and can be cancelled.
+* **Three failures before Broken:** a failed link is checked again after 1 hour and 24 hours. It is Broken only after three failures over at least 24 hours.
+* **Could not verify:** when the other site refused a robot, or a check could not finish, the link is shown as "Could not verify", never as broken.
+* **The screen:** results by status, search, filters by post type or menus, 50 a page.
+* **Fixes with revisions:** Edit URL, Unlink, Update to the final URL, Recheck and Not broken. Every changed post keeps a revision, and nothing changes until you choose an action on that link.
+* **Ignore list:** links and sites that are never checked or contacted.
+* **WP-CLI:** `wp performant-links scan` and `wp performant-links list`.
+* **Status and Copy diagnostics:** a status line on the screen, and a diagnostics block you can paste when you ask for help (also in Site Health → Info).
+* **Weekly scan and email:** a weekly scan, on by default and easy to switch off. The email about new broken links is off until you tick it.
+
+= Privacy =
+
+The plugin stores no personal data. Its two tables hold URLs, link text and post IDs from your content. Copy diagnostics holds no links, link text, post titles or email addresses. Nothing is sent to us.
 
 = WP-CLI =
 
 * `wp performant-links scan` runs a scan in the shell, with a progress bar: the same job, batches and one-request-per-host limit as Scan now. It ends with the links checked and how many are broken or could not be verified.
 * `wp performant-links list --status=<status> --format=table|json|csv` lists links. The status is `broken` (the default), `server_error`, `failing`, `unverified`, `redirected`, `ok`, `unchecked` or `all` (which also lists ignored links). Fields: id, url, status, code, reason, first_failed, last_checked, places. On a network, `--url` picks the site.
+
+== External services ==
+
+This plugin contacts the sites your content links to, to check that the links work. It does this only during a scan you start, the weekly scan (which you can switch off) and that scan's rechecks at 1 hour and 24 hours.
+
+* Each request is a HEAD or GET with the user agent `Mozilla/5.0 (compatible; PerformantLinkChecker/<version>)`. It carries no site address, cookies or visitor data.
+* Links to your own site are looked up in PHP, without a request.
+* Nothing is sent to us or to any other service.
+* The optional email about new broken links is your site's own mail to you, sent with `wp_mail`. It is off by default.
+
+== Frequently Asked Questions ==
+
+= Why does a link say "Could not verify"? =
+
+The other site answered with 401, 403, 429 or 999, showed a challenge page, or the check ended in a TLS error or a timeout. That usually means the site refused a robot, not that the link is broken. These links are never counted as broken.
+
+= Why isn't a failed link Broken yet? =
+
+One failure proves little. A link is Broken only after three failures over at least 24 hours: the scan, then rechecks at 1 hour and 24 hours.
+
+= Will it slow my site? =
+
+No. Checks run in the background in batches of 25 links or 20 seconds, with one request at a time to a host, a second apart. Nothing runs on page loads.
+
+= How do I get help? =
+
+Paste your diagnostics: Tools → Broken Links → Copy diagnostics, or Site Health → Info.
 
 == Changelog ==
 
