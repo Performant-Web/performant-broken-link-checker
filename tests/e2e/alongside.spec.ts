@@ -75,15 +75,17 @@ test.describe( 'Alongside the conflict set', () => {
 		expect( ourLogLines( readDebugLog() ), `debug.log lines of ours with ${ plugin } active` ).toEqual( [] );
 	} );
 
-	/** Activate a conflict-set plugin for this test; bin/dev installed it. */
-	function activate( slug: string ): void {
+	/** Activate a conflict-set plugin for this test (bin/dev installed it), past its one-time welcome redirect. */
+	async function activate( page: Page, slug: string ): Promise< void > {
 		plugin = slug;
 		expect( wpCli( `plugin activate ${ slug }` ), `${ slug } is installed (bin/dev installs it)` ).toMatch( /Success|already active/ );
+		wpCli( 'transient delete elementor_activation_redirect' );
+		await page.goto( '/wp-admin/' );
 	}
 
 	test( 'Classic Editor: a post saved there is found, checked and fixed, and still opens there', async ( { page, requestUtils } ) => {
 		test.setTimeout( 240_000 );
-		activate( 'classic-editor' );
+		await activate( page, 'classic-editor' );
 		const missing = lab( '404' );
 		const fine = lab( '200' );
 
@@ -117,7 +119,7 @@ test.describe( 'Alongside the conflict set', () => {
 
 	test( 'Elementor: a link in a text-editor widget is found in Failing with its page', async ( { page, requestUtils } ) => {
 		test.setTimeout( 240_000 );
-		activate( 'elementor' );
+		await activate( page, 'elementor' );
 		const missing = lab( '404' );
 		const created = await requestUtils.createPage( { title: 'Elementor flow', status: 'draft', content: '' } );
 
@@ -158,7 +160,7 @@ test.describe( 'Alongside the conflict set', () => {
 
 	test( 'Yoast SEO: saving a post adds at most 3 queries of ours, and our screen 6 or fewer', async ( { page, requestUtils } ) => {
 		test.setTimeout( 120_000 );
-		activate( 'wordpress-seo' );
+		await activate( page, 'wordpress-seo' );
 		const missing = lab( '404' );
 		oursCounter( true );
 
@@ -181,7 +183,7 @@ test.describe( 'Alongside the conflict set', () => {
 
 	test( 'LiteSpeed Cache: nothing of ours on cached front-end pages, and the progress route is not cached', async ( { page, browser, requestUtils } ) => {
 		test.setTimeout( 240_000 );
-		activate( 'litespeed-cache' );
+		await activate( page, 'litespeed-cache' );
 		wpCli( 'option update litespeed.conf.cache 1' );
 		const post = await requestUtils.createPost( { title: 'Cached flow', status: 'publish', content: 'Cached.' } );
 
@@ -199,14 +201,16 @@ test.describe( 'Alongside the conflict set', () => {
 		expect( visits.map( ( line ) => line.ours ), 'queries of ours on front-end pages (SPEC §8: +0)' ).toEqual( visits.map( () => 0 ) );
 		oursCounter( false );
 
-		// More links than one batch checks (25), so the scan's progress moves between batches.
-		const links = Array.from( { length: 30 }, ( _, i ) => `<a href="${ lab( '200' ) }?n=${ i }">${ i }</a>` ).join( ' ' );
+		// Several batches' worth of links (a batch ends at 25 links or 20 s), so the progress moves while the scan runs.
+		const links = Array.from( { length: 60 }, ( _, i ) => `<a href="${ lab( '200' ) }?n=${ i }">${ i }</a>` ).join( ' ' );
 		await requestUtils.createPost( { title: 'Many links', status: 'publish', content: `<!-- wp:paragraph --><p>${ links }</p><!-- /wp:paragraph -->` } );
 		await page.goto( SCREEN );
 		await page.getByRole( 'button', { name: 'Scan now' } ).click();
 
+		// Poll as the screen's script does, while cron runs the batches, until two answers differ.
 		const seen: number[] = [];
-		for ( let i = 0; i < 20; i++ ) {
+		const deadline = Date.now() + 150_000;
+		while ( Date.now() < deadline && new Set( seen ).size < 2 ) {
 			const status = await requestUtils.rest< { running: boolean; phase: string | null; done: number | null } >( { path: '/performant-links/v1/scan' } );
 			if ( ! status.running ) {
 				break;
@@ -215,6 +219,7 @@ test.describe( 'Alongside the conflict set', () => {
 				seen.push( status.done ?? 0 );
 			}
 			runDueCron();
+			await page.waitForTimeout( 2_000 );
 		}
 		expect( new Set( seen ).size, `the progress route answers fresh counts during a scan (seen: ${ seen.join( ', ' ) })` ).toBeGreaterThan( 1 );
 		await waitForScanEnd( page );

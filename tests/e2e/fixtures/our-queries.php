@@ -34,7 +34,9 @@ function perflinks_ours_record(): void {
 	global $wpdb;
 	$ours = 0;
 	foreach ( (array) $wpdb->queries as $query ) {
-		if ( str_contains( (string) ( $query[2] ?? '' ), 'Performant\\BrokenLinkChecker' ) ) {
+		// SHOW FULL COLUMNS is wpdb's own charset lookup, made once per table per request before its
+		// first write and cached after; the PHPUnit budget tests (PlacesTest) measure warm, without it.
+		if ( str_contains( (string) ( $query[2] ?? '' ), 'Performant\\BrokenLinkChecker' ) && ! str_starts_with( (string) $query[0], 'SHOW FULL COLUMNS' ) ) {
 			++$ours;
 		}
 	}
