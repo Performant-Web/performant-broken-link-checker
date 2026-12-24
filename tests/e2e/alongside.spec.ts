@@ -195,13 +195,14 @@ test.describe( 'Alongside the conflict set', () => {
 		expect( withYoast.ours, 'Yoast SEO adds no query of ours to our screen' ).toBeLessThanOrEqual( without.ours );
 	} );
 
-	test( 'LiteSpeed Cache: nothing of ours on cached front-end pages, and the progress route is not cached', async ( { page, browser, requestUtils } ) => {
+	test( 'LiteSpeed Cache: a visitor gets none of ours on front-end pages, and the progress route answers changing counts', async ( { page, browser, requestUtils } ) => {
 		test.setTimeout( 240_000 );
 		await activate( page, 'litespeed-cache' );
 		wpCli( 'option update litespeed.conf.cache 1' );
 		const post = await requestUtils.createPost( { title: 'Cached flow', status: 'publish', content: 'Cached.' } );
 
-		// A visitor, twice: the second load is the one a page cache would answer.
+		// A visitor, twice. This does not show that LiteSpeed's page cache served the second load (on this
+		// stack's Apache it may not); it shows that a visitor gets none of our queries with LiteSpeed active.
 		oursCounter( true );
 		const visitor = await browser.newContext( { storageState: { cookies: [], origins: [] } } );
 		const visitorPage = await visitor.newPage();
@@ -221,21 +222,16 @@ test.describe( 'Alongside the conflict set', () => {
 		await page.goto( SCREEN );
 		await page.getByRole( 'button', { name: 'Scan now' } ).click();
 
-		// Poll as the screen's script does, while cron runs the batches, until two answers differ.
+		// Poll as the screen's script does, running cron between answers, until two answers differ.
 		const seen: number[] = [];
-		const deadline = Date.now() + 150_000;
-		while ( Date.now() < deadline && new Set( seen ).size < 2 ) {
+		await expect( async () => {
+			runDueCron();
 			const status = await requestUtils.rest< { running: boolean; phase: string | null; done: number | null } >( { path: '/performant-links/v1/scan' } );
-			if ( ! status.running ) {
-				break;
-			}
-			if ( 'checking' === status.phase ) {
+			if ( status.running && 'checking' === status.phase ) {
 				seen.push( status.done ?? 0 );
 			}
-			runDueCron();
-			await page.waitForTimeout( 2_000 );
-		}
-		expect( new Set( seen ).size, `the progress route answers fresh counts during a scan (seen: ${ seen.join( ', ' ) })` ).toBeGreaterThan( 1 );
+			expect( new Set( seen ).size, `the progress route answers fresh counts during a scan (seen: ${ seen.join( ', ' ) })` ).toBeGreaterThan( 1 );
+		} ).toPass( { timeout: 150_000, intervals: [ 2_000 ] } );
 		await waitForScanEnd( page );
 	} );
 } );
