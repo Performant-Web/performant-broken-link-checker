@@ -15,7 +15,7 @@ namespace Performant\BrokenLinkChecker;
  */
 final class Lifecycle {
 
-	public const DB_VERSION        = '1';
+	public const DB_VERSION        = '2';
 	public const DB_VERSION_OPTION = 'perflinks_db_version';
 
 	/**
@@ -208,7 +208,8 @@ field varchar(40) NOT NULL,
 link_text varchar(200) NOT NULL DEFAULT '',
 PRIMARY KEY  (id),
 KEY link_id (link_id),
-KEY object (object_type,object_id)
+KEY object (object_type,object_id),
+KEY object_link (object_type,object_id,link_id)
 ) {$charset_collate};"
 		);
 

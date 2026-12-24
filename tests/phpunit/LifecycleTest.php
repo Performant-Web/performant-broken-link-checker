@@ -45,12 +45,25 @@ class LifecycleTest extends WP_UnitTestCase {
 		);
 		$this->assertSame(
 			array(
-				'PRIMARY' => array( 'id' ),
-				'link_id' => array( 'link_id' ),
-				'object'  => array( 'object_type', 'object_id' ),
+				'PRIMARY'     => array( 'id' ),
+				'link_id'     => array( 'link_id' ),
+				'object'      => array( 'object_type', 'object_id' ),
+				'object_link' => array( 'object_type', 'object_id', 'link_id' ),
 			),
 			$this->indexes( Lifecycle::places_table() )
 		);
+		$this->assertSame( Lifecycle::DB_VERSION, get_option( Lifecycle::DB_VERSION_OPTION ) );
+	}
+
+	public function test_upgrading_from_version_one_adds_the_covering_places_index() {
+		global $wpdb;
+		Lifecycle::install();
+		$wpdb->query( 'ALTER TABLE ' . Lifecycle::places_table() . ' DROP INDEX object_link' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL
+		update_option( Lifecycle::DB_VERSION_OPTION, '1', false );
+
+		Lifecycle::maybe_upgrade();
+
+		$this->assertArrayHasKey( 'object_link', $this->indexes( Lifecycle::places_table() ) );
 		$this->assertSame( Lifecycle::DB_VERSION, get_option( Lifecycle::DB_VERSION_OPTION ) );
 	}
 
