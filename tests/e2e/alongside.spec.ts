@@ -11,7 +11,7 @@ const OURS_FIXTURE = 'wp-content/plugins/performant-broken-link-checker/tests/e2
 const OURS_PLUGIN = 'wp-content/mu-plugins/perflinks-ours.php';
 const OURS_LOG = 'wp-content/perflinks-ours.jsonl';
 
-type OursLine = { method: string; uri: string; ours: number };
+type OursLine = { method: string; uri: string; ours: number; tables: number };
 
 /** The test-only query counter (tests/e2e/fixtures/our-queries.php): on with an empty log, or off. */
 function oursCounter( on: boolean ): void {
@@ -160,12 +160,21 @@ test.describe( 'Alongside the conflict set', () => {
 		await expect( await failingRow( page, missing ) ).toContainText( 'Elementor flow' );
 	} );
 
-	test( 'Yoast SEO: saving a post adds at most 3 queries of ours, and our screen 6 or fewer', async ( { page, requestUtils } ) => {
+	test( 'Yoast SEO: saving a post adds at most 3 queries of ours, and our screen keeps its count', async ( { page, requestUtils } ) => {
 		test.setTimeout( 120_000 );
+		oursCounter( true );
+		const screenCount = async (): Promise< OursLine > => {
+			const response = await page.goto( SCREEN );
+			expect( response?.status() ).toBe( 200 );
+			const screens = oursLines().filter( ( line ) => 'GET' === line.method && line.uri.includes( 'page=performant-broken-link-checker' ) );
+			expect( screens, 'the screen request was counted' ).toHaveLength( 1 );
+			return screens[ 0 ];
+		};
+		const without = await screenCount();
+
 		await activate( page, 'wordpress-seo' );
 		const missing = lab( '404' );
-		oursCounter( true );
-
+		oursLines();
 		await requestUtils.createPost( {
 			title: 'Yoast flow',
 			status: 'publish',
@@ -175,12 +184,12 @@ test.describe( 'Alongside the conflict set', () => {
 		expect( saves, 'the save request was counted' ).toHaveLength( 1 );
 		expect( saves[ 0 ].ours, 'queries of ours on saving a post (Places, SPEC §8)' ).toBeLessThanOrEqual( 3 );
 
-		const response = await page.goto( SCREEN );
-		expect( response?.status() ).toBe( 200 );
+		const withYoast = await screenCount();
 		await expect( page.locator( `.wp-list-table a[href="${ missing }"]` ) ).toBeVisible();
-		const screens = oursLines().filter( ( line ) => 'GET' === line.method && line.uri.includes( 'page=performant-broken-link-checker' ) );
-		expect( screens, 'the screen request was counted' ).toHaveLength( 1 );
-		expect( screens[ 0 ].ours, 'queries of ours on our screen (SPEC §8)' ).toBeLessThanOrEqual( 6 );
+		// SPEC §8's 6 is the screen with our options warm (LinksScreenTest); without an object cache each
+		// of our option reads is one more query, the same with Yoast on or off.
+		expect( withYoast.tables, 'table queries of ours on our screen (SPEC §8)' ).toBeLessThanOrEqual( 6 );
+		expect( withYoast.ours, 'Yoast SEO adds no query of ours to our screen' ).toBeLessThanOrEqual( without.ours );
 	} );
 
 	test( 'LiteSpeed Cache: nothing of ours on cached front-end pages, and the progress route is not cached', async ( { page, browser, requestUtils } ) => {

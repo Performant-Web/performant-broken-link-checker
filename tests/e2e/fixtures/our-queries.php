@@ -32,18 +32,24 @@ add_action(
  */
 function perflinks_ours_record(): void {
 	global $wpdb;
-	$ours = 0;
+	$ours   = 0;
+	$tables = 0;
 	foreach ( (array) $wpdb->queries as $query ) {
 		// SHOW FULL COLUMNS is wpdb's own charset lookup, made once per table per request before its
 		// first write and cached after; the PHPUnit budget tests (PlacesTest) measure warm, without it.
 		if ( str_contains( (string) ( $query[2] ?? '' ), 'Performant\\BrokenLinkChecker' ) && ! str_starts_with( (string) $query[0], 'SHOW FULL COLUMNS' ) ) {
 			++$ours;
+			// Reads of our own options are cached by an object cache; LinksScreenTest measures with them warm.
+			if ( ! str_contains( (string) $query[0], $wpdb->options ) ) {
+				++$tables;
+			}
 		}
 	}
 	$line = array(
 		'method' => isset( $_SERVER['REQUEST_METHOD'] ) ? (string) $_SERVER['REQUEST_METHOD'] : '', // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 		'uri'    => isset( $_SERVER['REQUEST_URI'] ) ? (string) $_SERVER['REQUEST_URI'] : '', // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 		'ours'   => $ours,
+		'tables' => $tables,
 	);
 	// phpcs:ignore WordPress.WP.AlternativeFunctions -- a test-only log, written after WordPress has shut down.
 	file_put_contents( WP_CONTENT_DIR . '/perflinks-ours.jsonl', wp_json_encode( $line ) . "\n", FILE_APPEND | LOCK_EX );
