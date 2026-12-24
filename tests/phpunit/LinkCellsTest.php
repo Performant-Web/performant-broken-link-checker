@@ -44,9 +44,9 @@ class LinkCellsTest extends WP_UnitTestCase {
 			implode(
 				'<br>',
 				array(
-					'<a href="' . esc_url( admin_url( 'post.php?action=edit&post=1' ) ) . '">Post 1</a>',
-					'<a href="' . esc_url( admin_url( 'post.php?action=edit&post=2' ) ) . '">Post 2</a>',
-					'<a href="' . esc_url( admin_url( 'post.php?action=edit&post=3' ) ) . '">Post 3</a>',
+					'<a href="' . esc_url( admin_url( 'post.php?action=edit&post=1' ) ) . '" style="text-decoration: underline">Post 1</a>',
+					'<a href="' . esc_url( admin_url( 'post.php?action=edit&post=2' ) ) . '" style="text-decoration: underline">Post 2</a>',
+					'<a href="' . esc_url( admin_url( 'post.php?action=edit&post=3' ) ) . '" style="text-decoration: underline">Post 3</a>',
 					'and 2 more',
 				)
 			),
@@ -69,7 +69,7 @@ class LinkCellsTest extends WP_UnitTestCase {
 		);
 
 		$this->assertSame(
-			'<a href="' . esc_url( admin_url( 'nav-menus.php?action=edit&menu=4' ) ) . '">Menu: Main</a> “Home”',
+			'<a href="' . esc_url( admin_url( 'nav-menus.php?action=edit&menu=4' ) ) . '" style="text-decoration: underline">Menu: Main</a> “Home”',
 			$html
 		);
 	}
@@ -78,7 +78,7 @@ class LinkCellsTest extends WP_UnitTestCase {
 		$html = LinkCells::places( array( $this->post_place( 7, 'Read more' ) ) );
 
 		$this->assertSame(
-			'<a href="' . esc_url( admin_url( 'post.php?action=edit&post=7' ) ) . '">Post 7</a> “Read more”',
+			'<a href="' . esc_url( admin_url( 'post.php?action=edit&post=7' ) ) . '" style="text-decoration: underline">Post 7</a> “Read more”',
 			$html
 		);
 	}
