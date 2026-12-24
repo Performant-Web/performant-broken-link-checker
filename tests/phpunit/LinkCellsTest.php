@@ -83,6 +83,33 @@ class LinkCellsTest extends WP_UnitTestCase {
 		);
 	}
 
+	/**
+	 * Every link in the Where it appears cell is underlined, whichever kind of place it is. States
+	 * the rule rather than the markup, so a change to the markup does not break it.
+	 */
+	public function test_every_place_link_is_underlined() {
+		$style = ( new \ReflectionClassConstant( LinkCells::class, 'LINK_STYLE' ) )->getValue();
+		$html  = LinkCells::places(
+			array(
+				$this->post_place( 7, 'Read more' ),
+				array(
+					'object_type' => 'menu_item',
+					'object_id'   => 9,
+					'post_title'  => '',
+					'menu_id'     => 4,
+					'menu_name'   => 'Main',
+					'link_text'   => 'Home',
+				),
+			)
+		);
+
+		preg_match_all( '/<a\b[^>]*>/', $html, $tags );
+		$this->assertCount( 2, $tags[0] );
+		foreach ( $tags[0] as $tag ) {
+			$this->assertStringContainsString( $style, $tag );
+		}
+	}
+
 	public function test_no_places_is_an_empty_cell() {
 		$this->assertSame( '', LinkCells::places( array() ) );
 	}
