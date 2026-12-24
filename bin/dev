@@ -255,6 +255,23 @@ sed -e "s/youremptytestdbnamehere/wordpress_test/" \
 SH
 }
 
+# The factory conflict set (SPEC §9, #65), installed and left inactive:
+# tests/e2e/alongside.spec.ts activates each one it needs. Already installed
+# ones are skipped. Without downloads.wordpress.org the stack still comes up,
+# with a warning, and that spec fails until they are there.
+CONFLICT_SET="classic-editor elementor wordpress-seo litespeed-cache"
+
+install_conflict_set() {
+	local slug missing=()
+	for slug in $CONFLICT_SET; do
+		wpcli plugin is-installed "$slug" >/dev/null 2>&1 || missing+=("$slug")
+	done
+	[ ${#missing[@]} -gt 0 ] || return 0
+	if ! wpcli plugin install "${missing[@]}" >/dev/null 2>&1; then
+		echo "bin/dev: couldn't install ${missing[*]} (it needs downloads.wordpress.org); tests/e2e/alongside.spec.ts needs them." >&2
+	fi
+}
+
 install_site() {
 	local u
 	u="$(url)"
@@ -274,6 +291,7 @@ install_site() {
 		wpcli plugin activate action-scheduler "${network[@]}" >/dev/null
 	fi
 	wpcli plugin activate performant-broken-link-checker "${network[@]}" >/dev/null
+	install_conflict_set
 	# Query Monitor: in the image, for people looking at the dev site.
 	if wpcli plugin is-installed query-monitor >/dev/null 2>&1; then
 		if [ "$QUERY_MONITOR" = on ]; then
