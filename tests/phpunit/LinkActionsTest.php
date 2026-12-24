@@ -176,6 +176,30 @@ class LinkActionsTest extends WP_UnitTestCase {
 		$this->assertSame( 1, (int) ( new Links() )->get( $id )['ignored'] );
 	}
 
+	public function test_bulk_not_broken_adds_every_url_to_the_ignore_list() {
+		$a = $this->stored( 'https://example.com/a', 'broken' );
+		$b = $this->stored( 'https://example.com/b', 'broken' );
+
+		$this->call(
+			array(
+				'action'                => 'not_broken',
+				'link'                  => array( (string) $a, (string) $b ),
+				LinkActions::BULK_FIELD => wp_create_nonce( LinkActions::BULK_NONCE ),
+			)
+		);
+
+		$urls = IgnoreList::all()['urls'];
+		sort( $urls );
+		$this->assertSame( array( 'https://example.com/a', 'https://example.com/b' ), $urls );
+	}
+
+	public function test_a_menu_row_has_the_menus_action_and_other_rows_do_not() {
+		$row = array( 'id' => 1, 'status' => 'broken', 'final_url' => '' ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+		$this->assertArrayNotHasKey( 'menus', LinkActions::row_actions( $row, array( array( 'object_type' => 'post' ) ) ) );
+		$actions = LinkActions::row_actions( $row, array( array( 'object_type' => 'menu_item' ) ) );
+		$this->assertStringContainsString( 'href="' . esc_url( admin_url( 'nav-menus.php' ) ) . '"', $actions['menus'] );
+	}
+
 	public function test_update_to_final_replaces_the_url_and_shows_only_on_redirected_rows() {
 		$post_id = $this->post_with( self::OLD );
 		$id      = $this->id( self::OLD );
