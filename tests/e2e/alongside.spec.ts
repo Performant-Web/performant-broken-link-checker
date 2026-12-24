@@ -24,8 +24,10 @@ function oursLines(): OursLine[] {
 	return lines.split( '\n' ).filter( ( line ) => line.trim() ).map( ( line ) => JSON.parse( line ) as OursLine );
 }
 
+// A fresh query string per call: the links table outlives deleted posts on a reused stack, so a URL
+// from an earlier run would already be Broken, not Failing. The lab answers by path only.
 function lab( path: string ): string {
-	return `${ wpCli( 'option get home' ).trim().replace( /\/$/, '' ) }/perflinks-lab/${ path }`;
+	return `${ wpCli( 'option get home' ).trim().replace( /\/$/, '' ) }/perflinks-lab/${ path }?run=${ Date.now() }`;
 }
 
 /** Run due cron events and reload until no scan runs: the Scan now button is enabled again. */
@@ -202,7 +204,7 @@ test.describe( 'Alongside the conflict set', () => {
 		oursCounter( false );
 
 		// Several batches' worth of links (a batch ends at 25 links or 20 s), so the progress moves while the scan runs.
-		const links = Array.from( { length: 60 }, ( _, i ) => `<a href="${ lab( '200' ) }?n=${ i }">${ i }</a>` ).join( ' ' );
+		const links = Array.from( { length: 60 }, ( _, i ) => `<a href="${ lab( '200' ) }&n=${ i }">${ i }</a>` ).join( ' ' );
 		await requestUtils.createPost( { title: 'Many links', status: 'publish', content: `<!-- wp:paragraph --><p>${ links }</p><!-- /wp:paragraph -->` } );
 		await page.goto( SCREEN );
 		await page.getByRole( 'button', { name: 'Scan now' } ).click();
