@@ -83,12 +83,13 @@ final class LinksScreen {
 	}
 
 	/**
-	 * Copy diagnostics' script, on our screen only.
+	 * Our table's stylesheet and Copy diagnostics' script, on our screen only.
 	 *
 	 * @param string $hook_suffix The screen's hook suffix.
 	 */
 	public static function enqueue( $hook_suffix ): void {
 		if ( ScanControls::HOOK_SUFFIX === $hook_suffix ) {
+			wp_enqueue_style( 'perflinks-links-table', plugins_url( 'assets/css/links-table.css', PERFLINKS_FILE ), array(), PERFLINKS_VERSION );
 			wp_enqueue_script( self::COPY_SCRIPT, plugins_url( 'assets/js/copy-diagnostics.js', PERFLINKS_FILE ), array(), PERFLINKS_VERSION, array( 'in_footer' => true ) );
 		}
 	}

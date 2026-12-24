@@ -1,0 +1,17 @@
+/* Phone: WordPress hides every column but the primary one below 783px.
+   Keep Status visible beside the URL, so a row says whether it is broken without a tap. */
+@media screen and ( max-width: 782px ) {
+	.wp-list-table tr:not(.inline-edit-row):not(.no-items) td.column-status:not(.check-column) {
+		display: block !important;
+		padding: 0 10px 10px 35px;
+	}
+
+	.wp-list-table td.column-status::before {
+		display: none !important;
+	}
+
+	/* The status sits under the URL, so the URL cell needs no extra space below it. */
+	.wp-list-table td.column-url.column-primary {
+		padding-bottom: 4px;
+	}
+}
