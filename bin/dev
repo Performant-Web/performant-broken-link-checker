@@ -242,6 +242,8 @@ SH
 	# the plugin is inside WP_PLUGIN_DIR as on a real site (owner detection
 	# depends on it).
 	# mariadb images have the mariadb client (11.x dropped the mysql name), mysql images the mysql one.
+	# $client is expanded inside the container on purpose (the image decides which client exists).
+	# shellcheck disable=SC2016
 	dc exec -T db sh -c 'client=$(command -v mariadb || command -v mysql) && "$client" -uroot -proot -e "CREATE DATABASE IF NOT EXISTS wordpress_test; GRANT ALL ON wordpress_test.* TO '"'wordpress'@'%'"';"'
 	in_wp <<'SH'
 set -eu
@@ -279,7 +281,7 @@ install_conflict_set() {
 	fi
 	for slug in "${missing[@]}"; do
 		version="$(wpcli plugin get "$slug" --field=version 2>/dev/null | tr -d '\r')"
-		echo "bin/dev: conflict set: $slug ${version:-?} (installed)"
+		echo "bin/dev: conflict set: $slug ${version:-?} (installed from wordpress.org)"
 	done
 }
 
