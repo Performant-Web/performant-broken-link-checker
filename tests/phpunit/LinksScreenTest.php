@@ -189,6 +189,18 @@ class LinksScreenTest extends WP_UnitTestCase {
 		$this->assertSame( array( $in_page ), $this->ids( array( 'link_type' => 'page' ) ) );
 		$this->assertSame( array( $in_menu ), $this->ids( array( 'link_type' => 'menus' ) ) );
 
+		// The tabs count every link whatever the post-type filter says, so each filter must show the same counts.
+		$unfiltered = $this->tab_counts( array( 'status' => 'all' ) );
+		$this->assertStringContainsString( 'All <span class="count">(3)</span>', $this->render( array( 'status' => 'all' ) ), 'the All tab counts the three links with no filter' );
+		foreach ( array( 'post', 'page', 'menus' ) as $type ) {
+			$filtered = array(
+				'status'    => 'all',
+				'link_type' => $type,
+			);
+			$this->assertSame( $unfiltered, $this->tab_counts( $filtered ), "tab counts under link_type=$type" );
+			$this->assertSame( count( $this->ids( array( 'link_type' => $type ) ) ), $this->page( $filtered )['total'], "page total under link_type=$type" );
+		}
+
 		$html = $this->render();
 		$this->assertStringContainsString( 'A post</a> “Read the guide”', $html );
 		$this->assertStringContainsString( 'Menu: Main menu', $html );
@@ -359,6 +371,17 @@ class LinksScreenTest extends WP_UnitTestCase {
 		ob_start();
 		LinksScreen::render();
 		return (string) ob_get_clean();
+	}
+
+	/**
+	 * The number in each status tab, in tab order, from the screen's HTML.
+	 *
+	 * @param array<string, string> $get GET arguments.
+	 * @return int[]
+	 */
+	private function tab_counts( array $get ): array {
+		preg_match_all( '/<span class="count">\((\d+)\)<\/span>/', $this->render( $get ), $matches );
+		return array_map( 'intval', $matches[1] );
 	}
 
 	/**
