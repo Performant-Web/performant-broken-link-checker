@@ -188,6 +188,10 @@ class ScanControlsTest extends WP_UnitTestCase {
 		$this->assertLessThan( strpos( $html, 'Scan automatically every week' ), strpos( $html, 'Scan now' ) );
 	}
 
+	public function test_the_address_field_never_grows_wider_than_a_phone_screen() {
+		$this->assertMatchesRegularExpression( '/<input[^>]*id="perflinks-email-to"[^>]*style="[^"]*max-width:\s*100%/', $this->controls() );
+	}
+
 	public function test_keep_data_renders_after_the_address_unticked_by_default() {
 		$html = $this->controls();
 
