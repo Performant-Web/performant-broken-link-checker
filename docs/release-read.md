@@ -1,6 +1,6 @@
 # Release read of v0.1
 
-Read of commit `155dff1` against SPEC.md, on 2026-12-24, plus one use by hand on the dev site. Plain facts: "proof" is a test's name (PHPUnit unless marked e2e) or what was seen.
+Read of `src/` as of `155dff1` (main has since gained only test-side commits, up to `3f866a3`) against SPEC.md, on 2026-12-24, plus one use by hand on the dev site. Plain facts: "proof" is a test's name (PHPUnit unless marked e2e) or what was seen.
 
 ## What was read
 
