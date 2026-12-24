@@ -453,9 +453,14 @@ final class Links {
 		}
 		$type = (string) ( $filter['type'] ?? '' );
 		if ( '' !== $type ) {
-			[ $type_sql, $type_values ] = $this->type_where( $type );
-			$where[]                    = "EXISTS (SELECT 1 FROM %i p LEFT JOIN {$wpdb->posts} po ON p.object_type = 'post' AND po.ID = p.object_id WHERE p.link_id = l.id AND {$type_sql})";
-			array_push( $values, Lifecycle::places_table(), ...$type_values );
+			if ( 'menus' === $type ) {
+				$where[]  = "EXISTS (SELECT 1 FROM %i p WHERE p.link_id = l.id AND p.object_type = 'menu_item')";
+				$values[] = Lifecycle::places_table();
+			} else {
+				// Driven from the posts of that type, so the planner doesn't scan every place.
+				$where[] = "l.id IN (SELECT p.link_id FROM %i p JOIN {$wpdb->posts} po ON po.ID = p.object_id AND po.post_type = %s WHERE p.object_type = 'post')";
+				array_push( $values, Lifecycle::places_table(), $type );
+			}
 		}
 		return array( implode( ' AND ', $where ), $values );
 	}
