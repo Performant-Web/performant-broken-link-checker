@@ -29,6 +29,7 @@ class DiagnosticsTest extends WP_UnitTestCase {
 	public function tear_down() {
 		remove_all_filters( 'perflinks_max_links' );
 		remove_all_filters( 'perflinks_cron_disabled' );
+		wp_clear_scheduled_hook( 'perflinks_test_late_event' );
 		delete_option( IgnoreList::OPTION );
 		delete_option( EventLog::OPTION );
 		EventLog::reset();
