@@ -184,8 +184,11 @@ test.describe( 'Alongside the conflict set', () => {
 		expect( saves, 'the save request was counted' ).toHaveLength( 1 );
 		expect( saves[ 0 ].ours, 'queries of ours on saving a post (Places, SPEC §8)' ).toBeLessThanOrEqual( 3 );
 
+		// Found on save; it shows in a tab only once checked, so look in the links table.
+		const found = wpCli( `eval 'global $wpdb; echo (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->prefix}perflinks_links WHERE url = %s", "${ missing }" ) );'` );
+		expect( found.trim(), 'the link is found on save' ).toBe( '1' );
+
 		const withYoast = await screenCount();
-		await expect( page.locator( `.wp-list-table a[href="${ missing }"]` ) ).toBeVisible();
 		// SPEC §8's 6 is the screen with our options warm (LinksScreenTest); without an object cache each
 		// of our option reads is one more query, the same with Yoast on or off.
 		expect( withYoast.tables, 'table queries of ours on our screen (SPEC §8)' ).toBeLessThanOrEqual( 6 );
