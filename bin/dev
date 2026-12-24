@@ -262,14 +262,25 @@ SH
 CONFLICT_SET="classic-editor elementor wordpress-seo litespeed-cache"
 
 install_conflict_set() {
-	local slug missing=()
+	# One line per plugin in the job log, so a run shows how the conflict set was installed.
+	local slug version missing=()
 	for slug in $CONFLICT_SET; do
-		wpcli plugin is-installed "$slug" >/dev/null 2>&1 || missing+=("$slug")
+		if wpcli plugin is-installed "$slug" >/dev/null 2>&1; then
+			version="$(wpcli plugin get "$slug" --field=version 2>/dev/null | tr -d '\r')"
+			echo "bin/dev: conflict set: $slug ${version:-?} (already installed)"
+		else
+			missing+=("$slug")
+		fi
 	done
 	[ ${#missing[@]} -gt 0 ] || return 0
 	if ! wpcli plugin install "${missing[@]}" >/dev/null 2>&1; then
 		echo "bin/dev: couldn't install ${missing[*]} (it needs downloads.wordpress.org); tests/e2e/alongside.spec.ts needs them." >&2
+		return 0
 	fi
+	for slug in "${missing[@]}"; do
+		version="$(wpcli plugin get "$slug" --field=version 2>/dev/null | tr -d '\r')"
+		echo "bin/dev: conflict set: $slug ${version:-?} (installed)"
+	done
 }
 
 install_site() {
