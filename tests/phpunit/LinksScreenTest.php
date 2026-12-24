@@ -282,7 +282,7 @@ class LinksScreenTest extends WP_UnitTestCase {
 		wp_dequeue_script( LinksScreen::COPY_SCRIPT );
 	}
 
-	public function test_the_status_line_and_box_add_at_most_two_queries_to_the_table() {
+	public function test_the_screen_with_the_status_line_and_box_takes_at_most_six_queries() {
 		global $wpdb;
 		$post_id = self::factory()->post->create();
 		for ( $i = 0; $i < 60; $i++ ) {

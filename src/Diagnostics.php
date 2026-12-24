@@ -267,10 +267,10 @@ final class Diagnostics {
 	}
 
 	/**
-	 * Whether DISABLE_WP_CRON is on.
+	 * Whether DISABLE_WP_CRON is on. The filter lets a test set it; it is not documented.
 	 */
 	private static function cron_disabled(): bool {
-		return defined( 'DISABLE_WP_CRON' ) && DISABLE_WP_CRON;
+		return (bool) apply_filters( 'perflinks_cron_disabled', defined( 'DISABLE_WP_CRON' ) && DISABLE_WP_CRON );
 	}
 
 	/**

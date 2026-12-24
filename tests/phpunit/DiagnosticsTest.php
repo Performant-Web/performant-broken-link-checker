@@ -27,6 +27,8 @@ class DiagnosticsTest extends WP_UnitTestCase {
 	}
 
 	public function tear_down() {
+		remove_all_filters( 'perflinks_max_links' );
+		remove_all_filters( 'perflinks_cron_disabled' );
 		delete_option( IgnoreList::OPTION );
 		delete_option( EventLog::OPTION );
 		EventLog::reset();
@@ -156,10 +158,28 @@ class DiagnosticsTest extends WP_UnitTestCase {
 		);
 
 		$problems = ( new Diagnostics() )->sections()[ Diagnostics::PROBLEMS ];
-		remove_filter( 'perflinks_max_links', $filter );
 
 		$this->assertStringContainsString( 'The links limit is reached (1 of 1)', $problems[0] );
 		$this->assertStringContainsString( 'perflinks_max_links', $problems[0] );
 		$this->assertSame( 'The last scan stopped after three failed batches (Out of memory.). Check the PHP error log, then run Scan now again.', $problems[1] );
+	}
+
+	public function test_wp_cron_off_with_a_late_event_is_a_problem_and_either_alone_is_not() {
+		$line = 'WP-Cron is off; make sure a server cron calls wp-cron.php.';
+		$hook = 'perflinks_test_late_event';
+
+		wp_schedule_single_event( time() - 2 * HOUR_IN_SECONDS, $hook );
+		add_filter( 'perflinks_cron_disabled', '__return_true' );
+		$this->assertContains( $line, ( new Diagnostics() )->sections()[ Diagnostics::PROBLEMS ] );
+
+		remove_all_filters( 'perflinks_cron_disabled' );
+		add_filter( 'perflinks_cron_disabled', '__return_false' );
+		$this->assertNotContains( $line, ( new Diagnostics() )->sections()[ Diagnostics::PROBLEMS ] );
+
+		wp_clear_scheduled_hook( $hook );
+		_set_cron_array( array() );
+		remove_all_filters( 'perflinks_cron_disabled' );
+		add_filter( 'perflinks_cron_disabled', '__return_true' );
+		$this->assertNotContains( $line, ( new Diagnostics() )->sections()[ Diagnostics::PROBLEMS ] );
 	}
 }
