@@ -89,7 +89,7 @@ Against **Broken Link Checker** (WPMU DEV), local engine, free:
 - **The link lab.** The sandbox has no network, so every HTTP test checks links on the dev site itself: a dev-only mu-plugin answers at fixed paths with 200, 301 to 200, 302, 404, 410, 500, 403, 429, a 15-second delay, 405 to `HEAD` then 200 to `GET`, and "fails once, then 200". `wp_safe_remote_*` allows the site's own host. Unit tests use `pre_http_request`.
 - PHPUnit: extraction (blocks, classic HTML, images, menus, relative and protocol-relative URLs, mailto and tel skipped), classification of every lab response, three-failures rule and its timing, internal resolution (trashed post, renamed slug, missing file), throttle, caps, SSRF refusals (private addresses, other schemes), editor (edit, unlink, redirect update; block markup still valid; a revision exists), ignore list.
 - Playwright: Scan now on a post with one link of each kind → the right tab for each; a "fails once" link never appears as Broken; Edit URL and Unlink change the post and leave a revision; Cancel; the org pain suite (no nags, one menu, +0 on the front end).
-- Large fixture: 50,000 links; screen and a scan batch within §8.
+- Large fixture: 50,000 links; screen and a scan batch within §8. The seeding script is `tests/fixtures/large-links.php`; `tests/phpunit/LargeFixtureTest.php` runs against it when `PERFLINKS_LARGE_FIXTURE=1` (the nightly job) and skips otherwise.
 
 ## 10. Privacy, security, install
 - **Outside connections:** the sites your content links to, only during a scan (yours, or the weekly one) and its two rechecks. The email in F9 is your site's own mail to you. Readme "External services" says exactly that, and that nothing is sent to us. The request carries no site address, cookies or visitor data.
