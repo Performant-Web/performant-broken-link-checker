@@ -189,9 +189,9 @@ test.describe( 'Alongside the conflict set', () => {
 		expect( found.trim(), 'the link is found on save' ).toBe( '1' );
 
 		const withYoast = await screenCount();
-		// SPEC §8's 6 is the screen with our options warm (LinksScreenTest); without an object cache each
-		// of our option reads is one more query, the same with Yoast on or off.
-		expect( withYoast.tables, 'table queries of ours on our screen (SPEC §8)' ).toBeLessThanOrEqual( 6 );
+		// The 6 is SPEC §8's count with our options warm (LinksScreenTest), not with a cold object cache,
+		// where each option read is one more query, the same with Yoast on or off.
+		expect( withYoast.tables, "table queries of ours on our screen; SPEC §8's 6 is the count with options warm" ).toBeLessThanOrEqual( 6 );
 		expect( withYoast.ours, 'Yoast SEO adds no query of ours to our screen' ).toBeLessThanOrEqual( without.ours );
 	} );
 
