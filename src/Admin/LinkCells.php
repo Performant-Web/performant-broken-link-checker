@@ -23,6 +23,13 @@ final class LinkCells {
 	public const PLACES_SHOWN = 3;
 
 	/**
+	 * Underlines a place link. WordPress's admin styles remove link underlines, so the link would
+	 * differ from the text beside it by colour only (axe link-in-text-block, #84). Inline because
+	 * the screen has no stylesheet of its own.
+	 */
+	private const LINK_STYLE = ' style="text-decoration: underline"';
+
+	/**
 	 * The status's label, its reason and the HTTP code.
 	 *
 	 * @param array<string, mixed> $item The row.
@@ -121,11 +128,11 @@ final class LinkCells {
 		if ( 'menu_item' === $place['object_type'] ) {
 			/* translators: %s: a navigation menu's name. */
 			$where = sprintf( __( 'Menu: %s', 'performant-broken-link-checker' ), (string) $place['menu_name'] );
-			$html  = sprintf( '<a href="%s">%s</a>', esc_url( admin_url( 'nav-menus.php?action=edit&menu=' . (int) $place['menu_id'] ) ), esc_html( $where ) );
+			$html  = sprintf( '<a href="%s"%s>%s</a>', esc_url( admin_url( 'nav-menus.php?action=edit&menu=' . (int) $place['menu_id'] ) ), self::LINK_STYLE, esc_html( $where ) );
 		} else {
 			$title = '' !== (string) $place['post_title'] ? (string) $place['post_title'] : __( '(no title)', 'performant-broken-link-checker' );
 			// The edit URL is built here rather than with get_edit_post_link(), which would load each post: one query per row.
-			$html = sprintf( '<a href="%s">%s</a>', esc_url( admin_url( 'post.php?action=edit&post=' . (int) $place['object_id'] ) ), esc_html( $title ) );
+			$html = sprintf( '<a href="%s"%s>%s</a>', esc_url( admin_url( 'post.php?action=edit&post=' . (int) $place['object_id'] ) ), self::LINK_STYLE, esc_html( $title ) );
 		}
 		if ( '' !== (string) $place['link_text'] ) {
 			/* translators: %s: the link's text. */

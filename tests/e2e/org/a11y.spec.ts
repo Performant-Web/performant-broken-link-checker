@@ -15,9 +15,7 @@ async function expectNoSeriousViolations( page: Page, name: string, testInfo: im
 	await page.addScriptTag( { content: AXE } );
 	const violations = await page.evaluate( async () => {
 		// @ts-ignore axe is injected above.
-		// Known defect, tracked in #84: the "Where it appears" links are told apart by colour only.
-		// Remove this exclusion with its fix.
-		const result = await window.axe.run( { include: [ [ '#wpbody-content' ] ], exclude: [ [ '.column-places' ] ] } );
+		const result = await window.axe.run( { include: [ [ '#wpbody-content' ] ] } );
 		return result.violations.map( ( v: { id: string; impact: string; help: string; nodes: { target: string[] }[] } ) => ( {
 			id: v.id,
 			impact: v.impact,
