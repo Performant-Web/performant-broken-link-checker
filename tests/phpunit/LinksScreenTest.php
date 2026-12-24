@@ -189,6 +189,17 @@ class LinksScreenTest extends WP_UnitTestCase {
 		$this->assertSame( array( $in_page ), $this->ids( array( 'link_type' => 'page' ) ) );
 		$this->assertSame( array( $in_menu ), $this->ids( array( 'link_type' => 'menus' ) ) );
 
+		// The tabs keep counting every link under a filter, and the filtered tab's total is only that filter's links.
+		$unfiltered = $this->links->counts();
+		$this->assertSame( array( 'broken' => 3 ), $unfiltered );
+		foreach ( array( 'post', 'page', 'menus' ) as $type ) {
+			$_GET  = array( 'link_type' => $type );
+			$table = new LinksTable( $this->links );
+			$table->prepare_items();
+			$this->assertSame( $unfiltered, $table->counts(), "Tab counts under link_type={$type}" );
+			$this->assertSame( 1, (int) $table->get_pagination_arg( 'total_items' ), "Broken total under link_type={$type}" );
+		}
+
 		$html = $this->render();
 		$this->assertStringContainsString( 'A post</a> “Read the guide”', $html );
 		$this->assertStringContainsString( 'Menu: Main menu', $html );
