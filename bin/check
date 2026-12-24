@@ -416,6 +416,8 @@ main() {
 		check_eslint assets/js/
 		check_phpunit "PHPUnit" phpunit.log ""
 		check_phpunit "PHPUnit multisite" phpunit-multisite.log "WP_MULTISITE=1"
+		# The large fixture is slow: the nightly's --full runs it, --gate does not (SPEC §9).
+		if [ "$MODE" = full ]; then check_phpunit "PHPUnit large fixture" phpunit-large-fixture.log "PERFLINKS_LARGE_FIXTURE=1" "LargeFixtureTest"; fi
 		check_budget
 		check_plugin_check
 		if [ "$MODE" = gate ]; then check_e2e_changed; else check_e2e; fi

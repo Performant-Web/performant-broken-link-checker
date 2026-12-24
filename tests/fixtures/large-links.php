@@ -42,11 +42,12 @@ if ( ! function_exists( 'perflinks_seed_large_fixture' ) ) {
 		$rows     = array();
 		for ( $i = 1; $i <= $links; $i++ ) {
 			$status    = $statuses[ $i % count( $statuses ) ];
-			$checked   = gmdate( 'Y-m-d H:i:s', $now - ( ( $i * 7919 ) % ( 90 * DAY_IN_SECONDS ) ) );
+			// A date a row has no value for is a literal NULL in the tuple, never '' (a zero date).
+			$checked   = 'unchecked' === $status ? null : gmdate( 'Y-m-d H:i:s', $now - ( ( $i * 7919 ) % ( 90 * DAY_IN_SECONDS ) ) );
 			$failed    = in_array( $status, array( 'broken', 'server_error', 'failed_once', 'failed_twice' ), true ) ? gmdate( 'Y-m-d H:i:s', $now - ( ( $i * 104729 ) % ( 90 * DAY_IN_SECONDS ) ) ) : null;
 			$url       = "https://host{$i}.example.com/page/{$i}";
 			$rows[]    = $wpdb->prepare(
-				'(%d, %s, %s, %s, %s, %s, %d, %s, %d, %s, %s, NULL, NULL, 0)',
+				'(%d, %s, %s, %s, %s, %s, %d, %s, %d, ' . ( null === $failed ? 'NULL' : '%s' ) . ', ' . ( null === $checked ? 'NULL' : '%s' ) . ', NULL, NULL, 0)',
 				$i,
 				sha1( $url ),
 				$url,
@@ -56,8 +57,7 @@ if ( ! function_exists( 'perflinks_seed_large_fixture' ) ) {
 				'ok' === $status ? 200 : 404,
 				'',
 				'ok' === $status ? 0 : 2,
-				$failed ?? '',
-				'unchecked' === $status ? '' : $checked
+				...array_values( array_filter( array( $failed, $checked ), static fn( $date ) => null !== $date ) )
 			);
 			if ( 0 === $i % 1000 || $i === $links ) {
 				perflinks_large_insert( $link_table, '(id, url_hash, url, host, kind, status, http_code, reason, fail_count, first_failed, last_checked, next_check, final_url, ignored)', $rows );
@@ -72,8 +72,6 @@ if ( ! function_exists( 'perflinks_seed_large_fixture' ) ) {
 				$rows = array();
 			}
 		}
-		// Empty dates are NULL, not zero dates.
-		$wpdb->query( $wpdb->prepare( "UPDATE %i SET first_failed = NULL WHERE first_failed = ''", $link_table ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		return $post_ids;
 	}
 

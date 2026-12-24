@@ -2,9 +2,9 @@
 /**
  * The large fixture: 50,000 links and 200,000 places against SPEC §8.
  *
- * Slow, so it runs only in the nightly large-fixture job, with PERFLINKS_LARGE_FIXTURE=1; otherwise it skips.
- * Server times are printed for the nightly's log, to read as a trend; the hard checks are the query count
- * and the checking batch's 20 seconds.
+ * Slow, so it runs in `bin/check --full` (the nightly) with PERFLINKS_LARGE_FIXTURE=1; otherwise it skips.
+ * The hard checks are SPEC §8's: no zero dates, 6 queries or fewer cold and warm, the median of 3 warm
+ * loads under 600 ms, and a checking batch of at most 25 links in at most 20 seconds.
  *
  * @package Performant\BrokenLinkChecker
  */
@@ -44,7 +44,7 @@ class LargeFixtureTest extends WP_UnitTestCase {
 	public function set_up() {
 		parent::set_up();
 		if ( ! getenv( 'PERFLINKS_LARGE_FIXTURE' ) ) {
-			$this->markTestSkipped( 'The large fixture runs in the nightly job (PERFLINKS_LARGE_FIXTURE=1).' );
+			$this->markTestSkipped( 'The large fixture runs in bin/check --full, the nightly (PERFLINKS_LARGE_FIXTURE=1).' );
 		}
 		Lifecycle::install();
 		set_current_screen( 'tools_page_performant-broken-link-checker' );
@@ -96,18 +96,65 @@ class LargeFixtureTest extends WP_UnitTestCase {
 			$_GET['paged'] = max( 1, (int) ceil( $probe->get_pagination_arg( 'total_items' ) / LinksTable::PER_PAGE ) );
 		}
 
-		$this->render_table(); // Warm the caches a second load finds, as the budget test does.
+		// An empty object cache, then the WordPress core reads every request makes (options, salts, the user)
+		// so the count is the plugin's own.
+		wp_cache_flush();
+		wp_load_alloptions();
+		wp_salt( 'nonce' );
+		wp_get_current_user()->get_role_caps();
+		get_user_meta( get_current_user_id() );
 		$before = $wpdb->num_queries;
-		$start  = microtime( true );
-		$this->render_table();
-		$ms = ( microtime( true ) - $start ) * 1000;
+		$this->render_table(); // Cold: the first load after seeding.
+		$cold = $wpdb->num_queries - $before;
 
-		fwrite( STDERR, sprintf( "\nlarge fixture screen [%s / %s / %s / %s]: %d queries, %.0f ms\n", $tab, $page, $search, $type, $wpdb->num_queries - $before, $ms ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite
-		$this->assertLessThanOrEqual( 6, $wpdb->num_queries - $before );
+		$before = $wpdb->num_queries;
+		$times  = array();
+		for ( $n = 0; $n < 3; $n++ ) {
+			$start = microtime( true );
+			$this->render_table();
+			$times[] = ( microtime( true ) - $start ) * 1000;
+		}
+		$warm = (int) ( ( $wpdb->num_queries - $before ) / 3 );
+		sort( $times );
+		$median = $times[1];
+
+		fwrite( STDERR, sprintf( "\nlarge fixture screen [%s / %s / %s / %s]: %d cold, %d warm queries, median %.0f ms\n", $tab, $page, $search, $type, $cold, $warm, $median ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite
+		$this->assertLessThanOrEqual( 6, $cold, 'cold queries' );
+		$this->assertLessThanOrEqual( 6, $warm, 'warm queries' );
+		$this->assertLessThan( 600, $median, 'median server ms' );
+	}
+
+	public function test_the_fixture_has_no_zero_dates_and_reseeding_keeps_the_counts() {
+		global $wpdb;
+		// phpcs:disable WordPress.DB.DirectDatabaseQuery
+		$this->seed();
+		$this->seed();
+		$links  = Lifecycle::links_table();
+		$places = Lifecycle::places_table();
+		$this->assertSame( 50000, (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM %i', $links ) ) );
+		$this->assertSame( 200000, (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM %i', $places ) ) );
+		$zero = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM %i WHERE first_failed = '0000-00-00 00:00:00' OR last_checked = '0000-00-00 00:00:00' OR next_check = '0000-00-00 00:00:00'", $links ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+		$this->assertSame( 0, $zero );
+		// phpcs:enable WordPress.DB.DirectDatabaseQuery
 	}
 
 	public function test_a_checking_batch_of_25_links_ends_within_20_seconds() {
+		global $wpdb;
 		$this->seed();
+		// The batch's links get literal public IPs so the check's DNS lookup (not ours to time, and slow
+		// where the network is) is skipped; the hosts stay distinct, so the throttle does not wait.
+		// phpcs:disable WordPress.DB.DirectDatabaseQuery
+		for ( $id = 25001; $id <= 25025; $id++ ) {
+			$ip     = '11.' . ( $id >> 8 ) . '.' . ( $id & 255 ) . '.1';
+			$url    = "https://{$ip}/page/{$id}";
+			$fields = array(
+				'url'      => $url,
+				'url_hash' => sha1( $url ),
+				'host'     => $ip,
+			);
+			$wpdb->update( Lifecycle::links_table(), $fields, array( 'id' => $id ) );
+		}
+		// phpcs:enable WordPress.DB.DirectDatabaseQuery
 		add_filter(
 			'pre_http_request',
 			static function () {
@@ -133,8 +180,9 @@ class LargeFixtureTest extends WP_UnitTestCase {
 		$secs   = microtime( true ) - $start;
 
 		fwrite( STDERR, sprintf( "\nlarge fixture checking batch: %.2f s\n", $secs ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite
-		$this->assertLessThanOrEqual( 20, $secs );
+		$this->assertLessThanOrEqual( Scanner::TIME_LIMIT, $secs );
 		$this->assertGreaterThan( 25000, (int) $result['state']['after'] );
+		$this->assertLessThanOrEqual( 25, (int) $result['state']['done'] );
 	}
 
 	/**
