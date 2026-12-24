@@ -156,7 +156,7 @@ final class ScanControls {
 		self::checkbox( 'perflinks_weekly', __( 'Scan automatically every week', 'performant-broken-link-checker' ), (bool) Settings::get( 'weekly' ) );
 		self::checkbox( 'perflinks_email', __( 'Email me about new broken links', 'performant-broken-link-checker' ), (bool) Settings::get( 'email' ) );
 		printf(
-			'<label for="perflinks-email-to">%1$s</label> <input type="email" id="perflinks-email-to" name="perflinks_email_to" class="regular-text" value="%2$s">',
+			'<label for="perflinks-email-to">%1$s</label> <input type="email" id="perflinks-email-to" name="perflinks_email_to" class="regular-text" style="max-width:100%%" value="%2$s">',
 			esc_html__( 'Send to', 'performant-broken-link-checker' ),
 			esc_attr( '' !== $typed ? $typed : Settings::email_to() )
 		);
