@@ -252,9 +252,15 @@ class ScannerTest extends WP_UnitTestCase {
 			'phase' => 'finding',
 			'stage' => 'menu',
 			'after' => 0,
+			'done'  => 0,
+			'total' => 0,
 		);
 
-		$result = Scanner::run_batch( $state, microtime( true ) + 20 );
+		// One batch a source: menus, then comments, then checking.
+		for ( $i = 0; $i < 3 && 'checking' !== $state['phase']; $i++ ) {
+			$result = Scanner::run_batch( $state, microtime( true ) + 20 );
+			$state  = $result['state'];
+		}
 
 		$this->assertSame( 'checking', $result['state']['phase'] );
 		$this->assertSame( array(), $result['state']['places_by_source'], 'Posts were not read.' );

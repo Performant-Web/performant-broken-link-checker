@@ -30,6 +30,7 @@ final class Plugin {
 
 		Lifecycle::register();
 		Places::register();
+		Sources\Comments::register();
 		Scanner::register();
 		Rechecks::register();
 		WeeklyScan::register();
