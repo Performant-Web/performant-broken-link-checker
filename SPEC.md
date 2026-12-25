@@ -5,7 +5,7 @@
 | Slug | `performant-broken-link-checker` (free on WordPress.org when checked 2026-12-06; recheck before the repo is created) |
 | Status | approved (Mike, 2026-12-16, planning chat: 17:58 "all approved"; 18:36 the parity decisions in §11) |
 | Category | site-health-performance |
-| Last updated | 2026-12-16 |
+| Last updated | 2026-12-25 (v0.2 added as §12; v0.1 text unchanged except the three "later" cells of the §4 table) |
 | Minimum versions | WordPress 6.8, PHP 8.0 (factory `research/PRODUCTION_PROFILE.md`) |
 | Research | factory `research/performant-broken-link-checker.md` |
 | Taste and defaults | factory [`design-guidance.md`](https://github.com/Performant-Web/factory/blob/main/design-guidance.md) |
@@ -34,14 +34,14 @@ Against **Broken Link Checker** (WPMU DEV), local engine, free:
 | Their free version | Ours | Where |
 | --- | --- | --- |
 | Scans posts, pages, custom post types | v0.1 | F1 |
-| Scans comments and custom fields | later | first after v0.1; §6 "Not in v0.1" |
+| Scans comments and custom fields | v0.2 (was later): found and shown, not edited | F10 |
 | Finds broken images | v0.1 | F1 (`<img src>`) |
-| Finds removed embedded videos | later | needs each provider's own check |
+| Finds removed embedded videos | v0.2 (was later): embeds are found and checked as links; no provider's own check | F12, §12 Open questions |
 | Edit a link, unlink, ignore | v0.1 | F5, F6 |
 | Checks links by itself, on a timer | v0.1: once a week | F9, Decision 8 |
 | Email and dashboard notice of new broken links | v0.1: one email, off until the owner switches it on; no dashboard notice (STANDARDS N1) | F9, Decision 8 |
 | Search and filter by URL and link text | v0.1 | F4 |
-| Exclude post types, categories, domains | v0.1 for domains and URLs (F6) and post types (filter); categories later | F6, §7 |
+| Exclude post types, categories, domains | v0.1 for domains and URLs (F6) and post types (filter); categories v0.2 | F6, §7, F13 |
 | Multisite | v0.1, each site scans itself | §9 |
 | Bulk fix | v0.1: recheck, unlink and ignore for the ticked rows; bulk edit of URLs is a Pro candidate | F5, Decision 9 |
 | Cloud engine, needs their account | never in free | Must never 7 |
@@ -106,3 +106,80 @@ Against **Broken Link Checker** (WPMU DEV), local engine, free:
 7. **Name and slug:** "Performant Broken Link Checker", `performant-broken-link-checker`.
 8. **A weekly automatic scan and one email, free** (Mike, 12-16 18:36: "Yes I accept those recommendations as they more closely align with our brand and strategy"). The leader's free local engine checks links by itself and emails the owner. Free: one automatic scan a week, and when it finds new broken links, one email to the site admin through the site's own mail, off until the owner ticks a box beside Scan now (changed the same day, 20:34: "Sure broken link checker and all plugins, emails off by default, but easy to find and turn on"; factory DECISIONS row 116). The weekly scan stays on and can be switched off. Pro: choosing the schedule, digests to other people, history, export and the network view.
 9. **Bulk recheck, unlink and ignore are free** (the lead, on Mike's 18:36 invitation to move similar lines: "open to any other similar modifications to make sure the Free / Pro line is drawn in the correct place"). Ticking several rows and acting on them is basic list behaviour, and the leader offers bulk fixing; charging for it would hold a basic feature hostage (design-guidance 3). Pro keeps bulk find-and-replace of URLs across the site.
+
+## 12. v0.2 (the **later** list, written as features)
+
+Status: proposed, waits for Mike's `mike-approved` (issue #116; Mike, 2026-12-25 10:50 Toronto: "whatever work needs to get done"). v0.2 issues do not wait for the v0.1 release. Numbers continue F10 to F13; everything here is marked **v0.2**. This section sits after §11 so no v0.1 section is renumbered; where the issue's template names a place that does not exist in this file, the equivalent is: components in §12.1 (as §7 lists v0.1's), states and "Given, when, then" under each feature, tests in §12.6 (as §9), budget in §12.7 (as §8).
+
+**Left out, on purpose:** adding redirects (a redirect manager, another product, §6); every Pro candidate in §6 (they stay in the Pro repo); anything that sends data off the site, adds a dependency or stores personal data (none is needed; the list for Mike is in the PR).
+
+**Shared rules for F10 to F13.**
+- **Read-only places.** Must never 3 needs a revision for every change, and comments, custom fields, widgets and template parts have none we can rely on. So v0.2 **finds and shows** links in them but never edits them. A place is read-only when its `object_type` in `{prefix}perflinks_places` is `comment`, `postmeta`, `widget` or `template_part` (no new column, no table migration). Edit URL, Unlink and Update to the final URL are not offered for a read-only place; its row says "Found in a comment (edit it there)" with a link to that item's own edit screen when WordPress has one. Recheck and Not broken work on any link.
+- **Mixed links.** A link with both editable and read-only places can be edited; the change touches the editable posts only, and the notice names each read-only place as skipped (the F5 count-and-skipped notice).
+- **Permission.** `manage_options` (filterable) and a nonce on everything, as in §10. A request for Edit URL or Unlink aimed at a read-only place is refused with a notice and changes nothing.
+- **Where they are read.** Only in the job runner, in the same batches as F2 (Must never 4), after posts, so a cap (§7) is reached by the extra places first. These places are not re-read when saved (no new save-time work); the next scan rewrites them, and a deleted comment or post has its places removed.
+- **Results.** F4 gets one more filter beside the post-type filter, "Found in": All, Posts and pages, Comments, Custom fields, Widgets, Template parts. It uses the `(object_type, object_id, link_id)` index. `wp performant-links list` gets `--found-in=<posts|comments|fields|widgets|template-parts>`.
+- **Filter for developers:** `perflinks_scan_sources` (the list of enabled places), `perflinks_meta_keys` (F10).
+
+### 12.1 Components added or changed by v0.2 (one class each)
+- `Sources` (**v0.2**): the list of places a scan reads (posts, comments, fields, widgets, template parts), their order, and one batch from the next place with work left; runs inside `Scanner`'s existing batch limits.
+- `Sources\Comments`, `Sources\Fields`, `Sources\Widgets`, `Sources\TemplateParts` (**v0.2**): each returns a batch of objects with their HTML and a way to name and link to each object; none writes to content.
+- `ExcludedCategories` (**v0.2**): the chosen category ids (children included), whether a post is excluded, and removing an excluded post's places.
+- Changed: `Extractor` (also reads media tags, F12), `Scanner` (asks `Sources`), `Settings` (adds one key), `Admin\LinksTable` (the Found in filter), `Admin\LinkCells` (the read-only wording), `Admin\LinkActions` and `Admin\LinkActionPages` (skip read-only places), `Admin\ScanControls` (the category list under the switches), `Cli` (`--found-in`), `Diagnostics` (adds the places found per source, counts only), `Lifecycle` (uninstall removes nothing new: v0.2 adds no table, and its one setting lives in `perflinks_settings`).
+
+### F10 Comments and custom fields (**v0.2**)
+- **What.** Links in the content of approved comments (`<a href>` and `<img src>`; the commenter's own website field is not a link in content and is not read) and in custom fields of the post types F1 reads. A custom field is read when its key does not begin with an underscore, its value is a string (not serialized or JSON: Open question 2), and the value has `<a`, `<img` or is, as a whole, one `http` or `https` URL. The field's key is shown as the link text. Shown read-only (shared rules).
+- **Batches.** Comments in id order and fields in `meta_id` order, 25 per batch, each batch resuming after the last id it read (never `OFFSET`).
+- **Empty.** No comment or field has a link: those filter options show a count of 0 and the F4 empty state is unchanged.
+- **Error.** A comment or field that vanishes between batches is skipped without a failure; a batch that dies is handled by `Jobs` as in F2.
+- **Given, when, then.**
+  - Given an approved comment with a link to a dead page, when a scan finishes, then the link is listed once its checks are confirmed, with place "Comment on <post title>" and no Edit URL or Unlink.
+  - Given a custom field `video_url` holding one URL that fails once, when the scan ends, then it says "Failed once", never Broken.
+  - Given an unapproved or trashed comment, when a scan runs, then its links are not read.
+  - Given a comment is deleted, when the deletion finishes, then its places are removed in that request (one query) and a link with no places left is removed with them.
+  - Given a link found in a comment and in a post, when Unlink is used, then the post is changed with a revision, the comment is untouched, and the notice names the comment as skipped.
+
+### F11 Widgets and template parts (**v0.2**)
+- **What.** Links in text, custom HTML and block widgets, read through core's registered widget settings, and in template parts (block themes). Read-only. Link text is the widget's title or the template part's title; a widget has no edit link of its own, so the row names the widgets screen.
+- **Empty.** A site with no such widgets or no block theme simply has none; the filter options show 0.
+- **Error.** A widget setting that is not an array, or a template part whose content cannot be parsed, is skipped and written once to the event log as a `job` note, not shown as an error.
+- **Given, when, then.**
+  - Given a text widget with a link that returns 404 three times over 24 hours, when the rechecks finish, then it is Broken, in the "Widgets" filter, with no Edit URL.
+  - Given a classic theme, when a scan runs, then no template part is read and nothing errors.
+  - Given the same URL in a widget and in the footer template part, when the scan ends, then it is one link with two places.
+
+### F12 Embedded media (**v0.2**)
+- **What.** `src` of `<iframe>`, `<video>`, `<audio>` and `<source>` in everything F1 and F10 to F11 read, and the URL of an embed block. They are stored and checked as any link (F2, F3); an uploaded file that is gone is Broken at once (internal). **Not in v0.2:** knowing that a video was removed when its host still answers 200 with a "removed" page, because that needs each provider's own check and SPEC states no provider's behaviour (Open question 1). So a removed video shows as OK until its host answers with a failure, and is never called broken without three failed checks.
+- **Editing.** Tag attributes in posts are edited and unlinked through the tag processor as in F5 (Unlink removes the tag, and says so on the confirmation page, because there is no text to keep). An embed block's URL is shown read-only: "edit it in the editor".
+- **Empty/Error/Permission.** As F4, F5 and the shared rules; no embeds means nothing new appears.
+- **Given, when, then.**
+  - Given a post with an iframe whose `src` returns 404, when the checks are confirmed, then the link is Broken with place "Embedded frame" and Edit URL works.
+  - Given a `<video>` whose file was deleted from uploads, when a scan runs, then it is Broken at once, without an HTTP request.
+  - Given an iframe whose host answers 403 to robots, when it is checked, then it is "Could not verify".
+  - Given an embed block, when Edit URL is chosen for it, then nothing is changed and the notice says to use the editor.
+
+### F13 Exclude categories (**v0.2**)
+- **What.** Under the Scan now controls, "Skip posts in these categories": a list of the site's categories, up to 100 ticked, stored as `excluded_categories` (term ids) in `perflinks_settings`. A post in a ticked category, or in a child of one, is not read by F1 or the save-time read; if it is also in an unticked category it is still skipped. When the list changes, a one-off `job` removes the places of posts now skipped (and links left with no places), as when a post is trashed; unticking brings them back at the next scan, which is said beside the list.
+- **Empty.** No categories, or none ticked: the list says "No categories are skipped" and nothing changes.
+- **Error.** A ticked category that was deleted is dropped from the setting on the next save; more than 100 ticked is refused with the reason.
+- **Permission.** `manage_options` and the settings nonce.
+- **Given, when, then.**
+  - Given a post in a ticked category with a dead link, when the scan ends, then the link is not listed.
+  - Given a post is saved into a ticked category, when it is saved, then no places are written for it.
+  - Given a ticked category with a child category, when a post is in the child, then it is skipped.
+  - Given a category is unticked, when the next scan ends, then its posts' links are listed again.
+
+### 12.6 Tests for v0.2
+- PHPUnit: each source's batching (resume after the last id, no offset), unapproved and trashed comments skipped, custom-field rules (underscore keys, serialized values, whole-URL values, `perflinks_meta_keys`), widget and template-part reading (classic theme, bad setting), the media tags, read-only refusal in `LinkActions` (nothing written, no revision), mixed-link skipping with the notice, excluded categories (children, multiple categories, deleted term, the 100 limit, places removed and restored), comment-deletion cleanup, `--found-in`, the cap order (posts first).
+- Playwright: a comment, a custom field, a widget and an iframe each with a dead link from the link lab show in the right filter and tab; no Edit URL on the read-only ones; Edit URL on a mixed link changes the post, leaves a revision and leaves the comment; a ticked category hides its post's link. The org pain suite is unchanged (+0 on the front end).
+- Large fixture: 50,000 links of which 10,000 in comments and fields; the screen with the Found in filter within §12.7.
+
+### 12.7 Budget for v0.2
+- Front-end page loads and other admin screens: still +0 queries and 0 bytes of our code. The comment-deletion hook only runs on the request that deletes a comment: at most 1 query.
+- Saving a post: still at most 3 queries; with categories skipped, at most 4 (one term lookup), and still no HTTP request (a test counts them).
+- A scan batch of extra sources: at most 25 objects or 20 seconds, as in §8; one request per host at a time.
+- Our screen with 10,000 links and a Found in filter: 6 queries or fewer, under 300 ms; the 50,000 large fixture under 600 ms.
+
+### 12.8 Open questions
+1. Removed embedded videos: which providers' own checks (if any) we may add. No provider's behaviour is written in this SPEC, so none is assumed. Needs research, and each provider contacted is an outside connection (Decision for Mike in the PR).
+2. Custom fields holding serialized or JSON values (for example page-builder data): not read in v0.2. Whether to read them, and how, needs a look at real sites.
