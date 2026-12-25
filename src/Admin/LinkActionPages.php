@@ -8,6 +8,7 @@
 namespace Performant\BrokenLinkChecker\Admin;
 
 use Performant\BrokenLinkChecker\Links;
+use Performant\BrokenLinkChecker\Places;
 
 /**
  * What the user sees before and after an action of LinkActions (SPEC §6 F5): the posts a change will
@@ -58,7 +59,7 @@ final class LinkActionPages {
 	/**
 	 * Keep a notice for this user's next page load.
 	 *
-	 * @param array{message: string, skipped: array<int, string>, error: bool} $notice The notice.
+	 * @param array{message: string, skipped: array<int, string>, error: bool, read_only?: string[]} $notice The notice.
 	 */
 	public static function store_notice( array $notice ): void {
 		set_transient( self::NOTICE . get_current_user_id(), $notice, 5 * MINUTE_IN_SECONDS );
@@ -81,6 +82,10 @@ final class LinkActionPages {
 				printf( '<li>%s: %s</li>', esc_html( self::title( (int) $post_id ) ), esc_html( (string) $reason ) );
 			}
 			echo '</ul>';
+		}
+		foreach ( (array) ( $notice['read_only'] ?? array() ) as $label ) {
+			/* translators: %s: a place we do not edit, with where to edit it, e.g. "Widget (edit it there)". */
+			echo '<p>' . esc_html( sprintf( __( 'Not changed: %s', 'performant-broken-link-checker' ), (string) $label ) ) . '</p>';
 		}
 		echo '</div>';
 	}
@@ -107,14 +112,21 @@ final class LinkActionPages {
 	 * @param array<int, array<int, array<string, mixed>>> $places Link id => its places.
 	 */
 	private static function places( array $places ): void {
-		$titles = array();
-		$menus  = false;
+		$titles    = array();
+		$read_only = array();
+		$media     = false;
+		$menus     = false;
 		foreach ( $places as $link_places ) {
 			foreach ( $link_places as $place ) {
 				if ( 'menu_item' === $place['object_type'] ) {
 					$menus = true;
 					continue;
 				}
+				if ( ! Places::is_editable( $place ) ) {
+					$read_only[ Places::label( $place ) ] = true;
+					continue;
+				}
+				$media                               = $media || str_starts_with( (string) $place['field'], 'media:' );
 				$titles[ (int) $place['object_id'] ] = '' !== (string) $place['post_title'] ? (string) $place['post_title'] : __( '(no title)', 'performant-broken-link-checker' );
 			}
 		}
@@ -124,6 +136,16 @@ final class LinkActionPages {
 		}
 		echo $titles ? '' : '<li>' . esc_html__( 'None.', 'performant-broken-link-checker' ) . '</li>';
 		echo '</ul>';
+		if ( $read_only ) {
+			echo '<p>' . esc_html__( 'These places will not change:', 'performant-broken-link-checker' ) . '</p><ul class="perflinks-read-only">';
+			foreach ( array_keys( $read_only ) as $label ) {
+				echo '<li>' . esc_html( (string) $label ) . '</li>';
+			}
+			echo '</ul>';
+		}
+		if ( $media && 'unlink' === LinkActions::action() ) {
+			echo '<p>' . esc_html__( 'Unlink removes the embedded frame, video or audio player itself, because it has no text to keep.', 'performant-broken-link-checker' ) . '</p>';
+		}
 		if ( $menus ) {
 			printf( '<p>%s <a href="%s">%s</a></p>', esc_html__( 'Menus are not changed here.', 'performant-broken-link-checker' ), esc_url( admin_url( 'nav-menus.php' ) ), esc_html__( 'Edit in Appearance → Menus', 'performant-broken-link-checker' ) );
 		}

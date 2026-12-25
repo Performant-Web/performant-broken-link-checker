@@ -29,6 +29,32 @@ final class Places {
 	}
 
 	/**
+	 * A read-only place in words, with where to change it, for notices and the confirmation pages.
+	 *
+	 * @param array<string, mixed> $place A row of Links::places_for().
+	 */
+	public static function label( array $place ): string {
+		$type  = (string) ( $place['object_type'] ?? '' );
+		$title = (string) ( 'post' === $type ? ( $place['post_title'] ?? '' ) : ( $place['parent_title'] ?? '' ) );
+		$title = '' !== $title ? $title : __( '(no title)', 'performant-broken-link-checker' );
+		if ( 'post' === $type ) {
+			/* translators: %s: a post's title. */
+			return sprintf( __( '%s, embed block (edit it in the editor)', 'performant-broken-link-checker' ), $title );
+		}
+		if ( 'comment' === $type ) {
+			/* translators: %s: the title of the post a comment is on. */
+			$label = sprintf( __( 'Comment on %s', 'performant-broken-link-checker' ), $title );
+		} elseif ( 'postmeta' === $type ) {
+			/* translators: %s: the title of the post a custom field belongs to. */
+			$label = sprintf( __( 'Custom field on %s', 'performant-broken-link-checker' ), $title );
+		} else {
+			$label = 'widget' === $type ? __( 'Widget', 'performant-broken-link-checker' ) : __( 'Template part', 'performant-broken-link-checker' );
+		}
+		/* translators: %s: where a link is, e.g. "Widget". */
+		return sprintf( __( '%s (edit it there)', 'performant-broken-link-checker' ), $label );
+	}
+
+	/**
 	 * Hook into saves and deletes.
 	 */
 	public static function register(): void {

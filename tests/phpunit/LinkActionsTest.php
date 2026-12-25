@@ -395,6 +395,131 @@ class LinkActionsTest extends WP_UnitTestCase {
 		return (int) $found[0]['id'];
 	}
 
+	public function test_edit_and_unlink_on_a_comment_only_link_are_refused_and_write_nothing() {
+		$post_id    = self::factory()->post->create( array( 'post_title' => 'Host' ) );
+		$comment_id = self::factory()->comment->create( array( 'comment_post_ID' => $post_id ) );
+		$id         = $this->comment_link( $comment_id );
+		$content    = get_post_field( 'post_content', $post_id );
+
+		foreach ( array( 'edit', 'unlink' ) as $action ) {
+			$this->call(
+				array(
+					'action'            => $action,
+					'link'              => (string) $id,
+					'perflinks_confirm' => '1',
+					'new_url'           => 'https://example.com/new',
+					'_wpnonce'          => wp_create_nonce( 'perflinks_link_' . $id ),
+				)
+			);
+			$notice = $this->notice();
+			$this->assertStringContainsString( "This link is only in places this plugin doesn't edit; edit it there.", html_entity_decode( $notice, ENT_QUOTES ) );
+			$this->assertStringContainsString( 'notice-error', $notice );
+			$this->assertStringContainsString( 'Not changed: Comment on Host (edit it there)', $notice );
+		}
+		$this->assertSame( $content, get_post_field( 'post_content', $post_id ) );
+		$this->assertCount( 0, wp_get_post_revisions( $post_id ) );
+	}
+
+	public function test_bulk_unlink_changes_only_the_editable_row_and_lists_the_refused_one() {
+		$post_id    = $this->post_with( self::OLD );
+		$host       = self::factory()->post->create( array( 'post_title' => 'Host' ) );
+		$comment_id = self::factory()->comment->create( array( 'comment_post_ID' => $host ) );
+		$comment    = $this->comment_link( $comment_id );
+
+		$this->call(
+			array(
+				'action'                => 'unlink',
+				'link'                  => array( (string) $this->id( self::OLD ), (string) $comment ),
+				'perflinks_confirm'     => '1',
+				LinkActions::BULK_FIELD => wp_create_nonce( LinkActions::BULK_NONCE ),
+			)
+		);
+
+		$this->assertStringNotContainsString( '<a ', get_post_field( 'post_content', $post_id ) );
+		$notice = $this->notice();
+		$this->assertStringContainsString( 'Updated 1 post.', $notice );
+		$this->assertStringContainsString( 'Not changed: Comment on Host (edit it there)', $notice );
+	}
+
+	public function test_unlink_on_a_post_and_comment_link_changes_the_post_and_names_the_comment() {
+		$post_id    = $this->post_with( self::OLD, 'Has link' );
+		$comment_id = self::factory()->comment->create( array( 'comment_post_ID' => $post_id ) );
+		( new Links() )->replace_object(
+			'comment',
+			$comment_id,
+			array(
+				array(
+					'url'   => self::OLD,
+					'field' => 'comment_content',
+				),
+			)
+		);
+		$id = $this->id( self::OLD );
+
+		$this->call(
+			array(
+				'action'            => 'unlink',
+				'link'              => (string) $id,
+				'perflinks_confirm' => '1',
+				'_wpnonce'          => wp_create_nonce( 'perflinks_link_' . $id ),
+			)
+		);
+
+		$this->assertStringNotContainsString( '<a ', get_post_field( 'post_content', $post_id ) );
+		$this->assertStringContainsString( 'Not changed: Comment on Has link (edit it there)', $this->notice() );
+	}
+
+	public function test_the_unlink_page_warns_about_media_and_lists_read_only_places() {
+		$post_id    = self::factory()->post->create(
+			array(
+				'post_title'   => 'Player',
+				'post_content' => '<video src="https://example.com/old"></video>',
+			)
+		);
+		$comment_id = self::factory()->comment->create( array( 'comment_post_ID' => $post_id ) );
+		( new Links() )->replace_object(
+			'comment',
+			$comment_id,
+			array(
+				array(
+					'url'   => self::OLD,
+					'field' => 'comment_content',
+				),
+			)
+		);
+		$this->call(
+			array(
+				'action' => 'unlink',
+				'link'   => (string) $this->id( self::OLD ),
+			)
+		);
+		ob_start();
+		LinkActionPages::render();
+		$html = (string) ob_get_clean();
+
+		$this->assertStringContainsString( 'because it has no text to keep', $html );
+		$this->assertStringContainsString( 'Comment on Player (edit it there)', $html );
+	}
+
+	/**
+	 * A link whose only place is a comment (the row is inserted directly).
+	 *
+	 * @param int $comment_id The comment.
+	 */
+	private function comment_link( int $comment_id ): int {
+		( new Links() )->replace_object(
+			'comment',
+			$comment_id,
+			array(
+				array(
+					'url'   => self::OLD,
+					'field' => 'comment_content',
+				),
+			)
+		);
+		return $this->id( self::OLD );
+	}
+
 	public function test_a_row_with_only_read_only_places_offers_only_recheck_and_not_broken() {
 		$row     = array( 'id' => 1, 'status' => 'redirected', 'final_url' => 'https://example.com/final' ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
 		$comment = array( 'object_type' => 'comment', 'field' => 'comment_content' ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
