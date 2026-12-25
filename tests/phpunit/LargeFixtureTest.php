@@ -186,6 +186,53 @@ class LargeFixtureTest extends WP_UnitTestCase {
 	}
 
 	/**
+	 * The post-type filter can use the covering places index: the EXPLAIN of the screen's own post-tab query
+	 * lists object_link among the places table's candidate keys (SPEC §8, #100). Asserts possible_keys, not
+	 * key, because the engine and the data choose the key; the candidates show the index fits the query.
+	 */
+	public function test_the_post_type_filter_can_use_the_covering_places_index() {
+		global $wpdb;
+		$this->seed();
+		$_GET = array(
+			'status'    => 'all',
+			'link_type' => 'post',
+		);
+
+		$sql = $this->captured_post_type_sql();
+		$this->assertNotSame( '', $sql, 'the post tab builds a query on po.post_type' );
+
+		// phpcs:disable WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery -- The captured query is already prepared; EXPLAIN reads it, it does not write.
+		$plan = $wpdb->get_results( 'EXPLAIN ' . $sql, ARRAY_A );
+		// phpcs:enable WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery
+
+		foreach ( (array) $plan as $row ) {
+			fwrite( STDERR, sprintf( "\nlarge fixture explain: table %s, possible_keys %s, key %s, rows %s\n", (string) ( $row['table'] ?? '' ), (string) ( $row['possible_keys'] ?? 'NULL' ), (string) ( $row['key'] ?? 'NULL' ), (string) ( $row['rows'] ?? '' ) ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite
+		}
+		$places = array_values( array_filter( (array) $plan, static fn( $row ) => 'p' === ( $row['table'] ?? '' ) ) );
+		$this->assertNotEmpty( $places, 'the plan reads the places table as p' );
+		$this->assertStringContainsString( 'object_link', (string) ( $places[0]['possible_keys'] ?? '' ) );
+	}
+
+	/**
+	 * Render the post tab and return the first SELECT that filters on po.post_type, as the query runs.
+	 *
+	 * @return string The SQL, or an empty string if none ran.
+	 */
+	private function captured_post_type_sql(): string {
+		$sql     = '';
+		$capture = static function ( $query ) use ( &$sql ) {
+			if ( '' === $sql && 0 === strpos( ltrim( $query ), 'SELECT' ) && false !== strpos( $query, 'po.post_type' ) ) {
+				$sql = $query;
+			}
+			return $query;
+		};
+		add_filter( 'query', $capture );
+		$this->render_table();
+		remove_filter( 'query', $capture );
+		return $sql;
+	}
+
+	/**
 	 * Load the screen's list as the page does.
 	 */
 	private function render_table(): void {
