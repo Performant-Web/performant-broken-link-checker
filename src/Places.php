@@ -53,11 +53,19 @@ final class Places {
 		}
 		$places = array();
 		if ( 'publish' === $post->post_status ) {
-			$base = (string) get_permalink( $post );
-			foreach ( Extractor::from_html( (string) $post->post_content, $base ) as $found ) {
+			$base    = (string) get_permalink( $post );
+			$content = (string) $post->post_content;
+			foreach ( Extractor::from_html( $content, $base ) as $found ) {
 				$places[] = array(
 					'url'       => $found['url'],
-					'field'     => 'post_content',
+					'field'     => in_array( $found['tag'], array( 'a', 'img' ), true ) ? 'post_content' : 'media:' . $found['tag'],
+					'link_text' => $found['text'],
+				);
+			}
+			foreach ( Extractor::from_blocks( $content, $base ) as $found ) {
+				$places[] = array(
+					'url'       => $found['url'],
+					'field'     => 'embed_block',
 					'link_text' => $found['text'],
 				);
 			}

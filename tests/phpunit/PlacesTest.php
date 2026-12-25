@@ -39,6 +39,18 @@ class PlacesTest extends WP_UnitTestCase {
 		$this->assertSame( array( 'post_content' ), array_unique( $this->column( 'field', 'post', $post_id ) ) );
 	}
 
+	public function test_media_and_embed_blocks_are_stored_with_their_fields() {
+		// Without unfiltered_html, kses strips the iframe before we see it.
+		kses_remove_filters();
+		$content = '<iframe src="https://example.com/f"></iframe><video src="https://example.com/v.mp4"></video>'
+			. '<!-- wp:embed {"url":"https://youtu.be/abc"} --><figure></figure><!-- /wp:embed -->';
+		$post_id = self::factory()->post->create( array( 'post_content' => $content ) );
+		kses_init_filters();
+
+		$this->assertSame( array( 'media:iframe', 'media:video', 'embed_block' ), $this->column( 'field', 'post', $post_id ) );
+		$this->assertSame( array( 'https://example.com/f', 'https://example.com/v.mp4', 'https://youtu.be/abc' ), $this->urls( 'post', $post_id ) );
+	}
+
 	public function test_editing_a_post_replaces_its_places() {
 		$post_id = self::factory()->post->create( array( 'post_content' => self::CONTENT ) );
 
@@ -134,7 +146,7 @@ class PlacesTest extends WP_UnitTestCase {
 		);
 
 		$before = $wpdb->num_queries;
-		$update( self::CONTENT . '<a href="https://example.com/d">D</a>' );
+		$update( self::CONTENT . '<a href="https://example.com/d">D</a><iframe src="https://example.com/f"></iframe><!-- wp:embed {"url":"https://youtu.be/x"} --><figure></figure><!-- /wp:embed -->' );
 		$with = $wpdb->num_queries - $before;
 
 		remove_action( 'save_post', array( Places::class, 'on_save_post' ) );
