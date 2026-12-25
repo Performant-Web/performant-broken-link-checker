@@ -34,6 +34,42 @@ class ExtractorTest extends WP_UnitTestCase {
 		);
 	}
 
+	public function test_media_tags_give_entries_with_the_decided_tag() {
+		$html = '<iframe src="https://example.com/f" title=" Frame  one "></iframe>'
+			. '<video src="https://example.com/v.mp4"></video>'
+			. '<audio src="//example.com/a.mp3"></audio>'
+			. '<video><source src="/s1.mp4"></video>'
+			. '<audio><source src="s2.mp3"></audio>'
+			. '<source src="https://example.com/s3.mp4">'
+			. '<iframe src="data:text/html,x"></iframe><video src="javascript:x"></video>';
+
+		$this->assertSame(
+			array(
+				$this->row( 'https://example.com/f', 'Frame one', 'iframe' ),
+				$this->row( 'https://example.com/v.mp4', '', 'video' ),
+				$this->row( 'https://example.com/a.mp3', '', 'audio' ),
+				$this->row( 'https://example.org/s1.mp4', '', 'video' ),
+				$this->row( 'https://example.org/blog/post/s2.mp3', '', 'audio' ),
+				$this->row( 'https://example.com/s3.mp4', '', 'source' ),
+			),
+			Extractor::from_html( $html, self::BASE )
+		);
+	}
+
+	public function test_embed_blocks_are_read_at_any_depth() {
+		$html = '<!-- wp:embed {"url":"https://youtu.be/abc","providerNameSlug":"youtube"} --><figure></figure><!-- /wp:embed -->'
+			. '<!-- wp:group --><div class="wp-block-group"><!-- wp:embed {"url":"https://vimeo.com/1"} --><figure></figure><!-- /wp:embed --></div><!-- /wp:group -->'
+			. '<!-- wp:embed --><figure></figure><!-- /wp:embed -->';
+
+		$this->assertSame(
+			array(
+				$this->row( 'https://youtu.be/abc', 'youtube', 'embed_block' ),
+				$this->row( 'https://vimeo.com/1', '', 'embed_block' ),
+			),
+			Extractor::from_blocks( $html, self::BASE )
+		);
+	}
+
 	public function test_classic_html_is_read_the_same_way() {
 		$html = '<p><a href="https://example.com/c">Classic</a> and <img src="https://example.com/c.gif"></p>';
 

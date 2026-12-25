@@ -31,6 +31,7 @@ final class Extractor {
 		$found     = array();
 		$link_url  = null;
 		$link_text = '';
+		$media     = '';
 		while ( $processor->next_token() ) {
 			$tag = strtolower( (string) $processor->get_tag() );
 			if ( '#text' === $processor->get_token_type() ) {
@@ -48,9 +49,21 @@ final class Extractor {
 				continue;
 			}
 			if ( $processor->is_tag_closer() ) {
+				if ( 'video' === $tag || 'audio' === $tag ) {
+					$media = '';
+				}
 				continue;
 			}
-			if ( 'A' === strtoupper( $tag ) ) {
+			if ( in_array( $tag, array( 'iframe', 'video', 'audio', 'source' ), true ) ) {
+				if ( 'video' === $tag || 'audio' === $tag ) {
+					$media = $tag;
+				}
+				$url = self::url_from_attribute( $processor->get_attribute( 'src' ), $base_url );
+				if ( null !== $url ) {
+					$title   = $processor->get_attribute( 'title' );
+					$found[] = self::entry( $url, is_string( $title ) ? $title : '', 'source' === $tag && '' !== $media ? $media : $tag );
+				}
+			} elseif ( 'A' === strtoupper( $tag ) ) {
 				$link_url  = self::url_from_attribute( $processor->get_attribute( 'href' ), $base_url );
 				$link_text = '';
 			} elseif ( 'IMG' === strtoupper( $tag ) ) {
@@ -62,6 +75,45 @@ final class Extractor {
 			}
 		}
 
+		return $found;
+	}
+
+	/**
+	 * The URL of every core/embed block, inner blocks included, in document order.
+	 *
+	 * @param string $content  The post content.
+	 * @param string $base_url The post's permalink, for relative URLs.
+	 * @return array<int, array{url: string, text: string, tag: string}>
+	 */
+	public static function from_blocks( string $content, string $base_url ): array {
+		if ( ! str_contains( $content, '<!-- wp:embed' ) ) {
+			return array();
+		}
+		return self::embeds_in( parse_blocks( $content ), $base_url );
+	}
+
+	/**
+	 * Walk parsed blocks for embeds.
+	 *
+	 * @param array<int|string, array<string, mixed>> $blocks   Parsed blocks.
+	 * @param string                                  $base_url The post's permalink.
+	 * @return array<int, array{url: string, text: string, tag: string}>
+	 */
+	private static function embeds_in( array $blocks, string $base_url ): array {
+		$found = array();
+		foreach ( $blocks as $block ) {
+			if ( 'core/embed' === ( $block['blockName'] ?? '' ) ) {
+				$attrs = (array) ( $block['attrs'] ?? array() );
+				$url   = self::url_from_attribute( $attrs['url'] ?? null, $base_url );
+				if ( null !== $url ) {
+					$slug    = $attrs['providerNameSlug'] ?? '';
+					$found[] = self::entry( $url, is_string( $slug ) ? $slug : '', 'embed_block' );
+				}
+			}
+			if ( ! empty( $block['innerBlocks'] ) ) {
+				$found = array_merge( $found, self::embeds_in( (array) $block['innerBlocks'], $base_url ) );
+			}
+		}
 		return $found;
 	}
 
