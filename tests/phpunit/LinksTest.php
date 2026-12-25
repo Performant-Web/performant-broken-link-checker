@@ -281,4 +281,28 @@ class LinksTest extends WP_UnitTestCase {
 		global $wpdb;
 		return (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . Lifecycle::places_table() );
 	}
+
+	public function test_places_for_returns_the_parent_post_of_a_comment_and_a_custom_field_in_one_query() {
+		global $wpdb;
+		$post_id    = self::factory()->post->create( array( 'post_title' => 'Parent post' ) );
+		$comment_id = self::factory()->comment->create( array( 'comment_post_ID' => $post_id ) );
+		$meta_id    = (int) add_post_meta( $post_id, 'website', 'https://example.com/m' );
+		$id         = $this->links->upsert_many( array( 'https://example.com/x' ) )['https://example.com/x'];
+		$this->links->replace_places( 'comment', $comment_id, array( array( 'link_id' => $id, 'field' => 'comment_content', 'link_text' => '' ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+		$this->links->replace_places( 'postmeta', $meta_id, array( array( 'link_id' => $id, 'field' => 'website', 'link_text' => 'website' ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+		$this->links->replace_places( 'widget', 5, array( array( 'link_id' => $id, 'field' => 'text-2', 'link_text' => 'Hi' ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+
+		$before = $wpdb->num_queries;
+		$places = $this->links->places_for( array( $id ) )[ $id ];
+		$this->assertSame( 1, $wpdb->num_queries - $before );
+
+		$by_type = array_column( $places, null, 'object_type' );
+		$this->assertSame( $post_id, (int) $by_type['comment']['parent_id'] );
+		$this->assertSame( 'Parent post', $by_type['comment']['parent_title'] );
+		$this->assertSame( $post_id, (int) $by_type['postmeta']['parent_id'] );
+		$this->assertSame( 'Parent post', $by_type['postmeta']['parent_title'] );
+		$this->assertSame( 'website', $by_type['postmeta']['field'] );
+		$this->assertNull( $by_type['widget']['parent_id'] );
+		$this->assertNull( $by_type['widget']['parent_title'] );
+	}
 }

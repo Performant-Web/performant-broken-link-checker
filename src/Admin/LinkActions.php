@@ -10,6 +10,7 @@ namespace Performant\BrokenLinkChecker\Admin;
 use Performant\BrokenLinkChecker\Editor;
 use Performant\BrokenLinkChecker\IgnoreList;
 use Performant\BrokenLinkChecker\Links;
+use Performant\BrokenLinkChecker\Places;
 use Performant\BrokenLinkChecker\Rechecks;
 
 /**
@@ -114,12 +115,15 @@ final class LinkActions {
 	 * @return array<string, string>
 	 */
 	public static function row_actions( array $item, array $places ): array {
-		$id      = (int) $item['id'];
-		$actions = array(
-			'edit'   => self::link( self::url( 'edit', $id, false ), __( 'Edit URL', 'performant-broken-link-checker' ) ),
-			'unlink' => self::link( self::url( 'unlink', $id, false ), __( 'Unlink', 'performant-broken-link-checker' ) ),
-		);
-		if ( 'redirected' === $item['status'] && '' !== (string) ( $item['final_url'] ?? '' ) ) {
+		$id = (int) $item['id'];
+		// A link with only read-only places (a comment, a field) cannot be edited from here (SPEC §12).
+		$editable = ! $places || array() !== array_filter( $places, array( Places::class, 'is_editable' ) );
+		$actions  = array();
+		if ( $editable ) {
+			$actions['edit']   = self::link( self::url( 'edit', $id, false ), __( 'Edit URL', 'performant-broken-link-checker' ) );
+			$actions['unlink'] = self::link( self::url( 'unlink', $id, false ), __( 'Unlink', 'performant-broken-link-checker' ) );
+		}
+		if ( $editable && 'redirected' === $item['status'] && '' !== (string) ( $item['final_url'] ?? '' ) ) {
 			/* translators: %s: the URL the link redirects to. */
 			$actions['update_final'] = self::link( self::url( 'update_final', $id ), sprintf( __( 'Update links to %s', 'performant-broken-link-checker' ), (string) $item['final_url'] ) );
 		}

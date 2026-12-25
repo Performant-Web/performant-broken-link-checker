@@ -143,4 +143,69 @@ class LinkCellsTest extends WP_UnitTestCase {
 	public function test_status_label( string $status, string $label ) {
 		$this->assertSame( $label, LinkCells::status_label( $status ) );
 	}
+
+	/**
+	 * A place of another kind than a post's content.
+	 *
+	 * @param array<string, mixed> $more What differs from a bare place.
+	 * @return array<string, mixed>
+	 */
+	private function other_place( array $more ): array {
+		return array_merge(
+			array(
+				'object_type'  => 'post',
+				'object_id'    => 3,
+				'field'        => '',
+				'post_title'   => '',
+				'parent_id'    => null,
+				'parent_title' => null,
+				'menu_id'      => 0,
+				'menu_name'    => '',
+				'link_text'    => '',
+			),
+			$more
+		);
+	}
+
+	public function test_a_comment_place_names_the_post_and_has_no_edit_here() {
+		$html = LinkCells::places( array( $this->other_place( array( 'object_type' => 'comment', 'object_id' => 12, 'field' => 'comment_content', 'parent_title' => 'A <b>post</b>', 'link_text' => 'hi' ) ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+
+		$this->assertSame( '<a href="' . esc_url( admin_url( 'comment.php?action=editcomment&c=12' ) ) . '" style="text-decoration: underline">Comment on A &lt;b&gt;post&lt;/b&gt;</a> (edit it there) “hi”', $html );
+	}
+
+	public function test_a_custom_field_place_links_to_its_post_and_shows_the_key() {
+		$html = LinkCells::places( array( $this->other_place( array( 'object_type' => 'postmeta', 'object_id' => 8, 'parent_id' => 5, 'parent_title' => 'Home', 'link_text' => 'website' ) ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+
+		$this->assertSame( '<a href="' . esc_url( admin_url( 'post.php?action=edit&post=5' ) ) . '" style="text-decoration: underline">Custom field on Home</a> (edit it there) “website”', $html );
+	}
+
+	public function test_a_gone_parent_is_no_title() {
+		$html = LinkCells::places( array( $this->other_place( array( 'object_type' => 'comment', 'object_id' => 1 ) ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+
+		$this->assertStringContainsString( 'Comment on (no title)</a>', $html );
+	}
+
+	public function test_widget_and_template_part_places_name_where_to_edit_them() {
+		$widget = LinkCells::places( array( $this->other_place( array( 'object_type' => 'widget', 'field' => 'text-2', 'link_text' => 'News' ) ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+		$this->assertSame( '<a href="' . esc_url( admin_url( 'widgets.php' ) ) . '" style="text-decoration: underline">Widget</a> (edit it there) “News”', $widget );
+
+		$part = LinkCells::places( array( $this->other_place( array( 'object_type' => 'template_part', 'field' => 'footer', 'link_text' => 'Footer' ) ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+		$this->assertStringContainsString( 'site-editor.php?postType=wp_template_part&#038;postId=' . rawurlencode( get_stylesheet() . '//footer' ), $part );
+		$this->assertStringContainsString( 'Template part</a> (edit it there) “Footer”', $part );
+	}
+
+	public function test_media_and_embed_block_places_are_named() {
+		$names = array(
+			'media:iframe' => 'Embedded frame',
+			'media:video'  => 'Video',
+			'media:audio'  => 'Audio',
+			'media:source' => 'Embedded media',
+		);
+		foreach ( $names as $field => $name ) {
+			$html = LinkCells::places( array( $this->other_place( array( 'field' => $field, 'post_title' => 'Post' ) ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+			$this->assertSame( '<a href="' . esc_url( admin_url( 'post.php?action=edit&post=3' ) ) . '" style="text-decoration: underline">Post</a> ' . $name, $html );
+		}
+		$html = LinkCells::places( array( $this->other_place( array( 'field' => 'embed_block', 'post_title' => 'Post' ) ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+		$this->assertStringEndsWith( '</a> Embed block (edit it in the editor)', $html );
+	}
 }

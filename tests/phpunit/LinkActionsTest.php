@@ -394,4 +394,13 @@ class LinkActionsTest extends WP_UnitTestCase {
 		$this->assertNotEmpty( $found, "No link stored for {$url}." );
 		return (int) $found[0]['id'];
 	}
+
+	public function test_a_row_with_only_read_only_places_offers_only_recheck_and_not_broken() {
+		$row     = array( 'id' => 1, 'status' => 'redirected', 'final_url' => 'https://example.com/final' ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+		$comment = array( 'object_type' => 'comment', 'field' => 'comment_content' ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+		$post    = array( 'object_type' => 'post', 'field' => 'post_content' ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+
+		$this->assertSame( array( 'recheck', 'not_broken' ), array_keys( LinkActions::row_actions( $row, array( $comment ) ) ) );
+		$this->assertSame( array( 'edit', 'unlink', 'update_final', 'recheck', 'not_broken' ), array_keys( LinkActions::row_actions( $row, array( $comment, $post ) ) ) );
+	}
 }

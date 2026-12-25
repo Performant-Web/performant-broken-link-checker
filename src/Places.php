@@ -14,6 +14,21 @@ namespace Performant\BrokenLinkChecker;
 final class Places {
 
 	/**
+	 * Kinds of place we only read: the user changes them where they live (SPEC §12).
+	 */
+	public const READ_ONLY_TYPES = array( 'comment', 'postmeta', 'widget', 'template_part' );
+
+	/**
+	 * Whether Edit URL, Unlink and Update may change this place: a post's own content or media tag.
+	 * An embed block's URL is shown read-only; so is every kind in READ_ONLY_TYPES.
+	 *
+	 * @param array<string, mixed> $place A place row; `object_type` and `field`.
+	 */
+	public static function is_editable( array $place ): bool {
+		return 'post' === ( $place['object_type'] ?? '' ) && 'embed_block' !== ( $place['field'] ?? '' );
+	}
+
+	/**
 	 * Hook into saves and deletes.
 	 */
 	public static function register(): void {

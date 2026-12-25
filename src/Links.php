@@ -422,8 +422,12 @@ final class Links {
 		}
 		[ $type_sql, $type_values ] = $this->type_where( $type );
 		$ids                        = implode( ', ', array_fill( 0, count( $link_ids ), '%d' ) );
-		$sql                        = 'SELECT p.link_id, p.object_type, p.object_id, p.link_text, po.post_title, po.post_type, t.term_id AS menu_id, t.name AS menu_name FROM %i p'
+		$sql                        = 'SELECT p.link_id, p.object_type, p.object_id, p.field, p.link_text, po.post_title, po.post_type,'
+			. " CASE p.object_type WHEN 'comment' THEN c.comment_post_ID WHEN 'postmeta' THEN pm.post_id END AS parent_id, pp.post_title AS parent_title, t.term_id AS menu_id, t.name AS menu_name FROM %i p"
 			. " LEFT JOIN {$wpdb->posts} po ON p.object_type = 'post' AND po.ID = p.object_id"
+			. " LEFT JOIN {$wpdb->comments} c ON p.object_type = 'comment' AND c.comment_ID = p.object_id"
+			. " LEFT JOIN {$wpdb->postmeta} pm ON p.object_type = 'postmeta' AND pm.meta_id = p.object_id"
+			. " LEFT JOIN {$wpdb->posts} pp ON pp.ID = CASE p.object_type WHEN 'comment' THEN c.comment_post_ID WHEN 'postmeta' THEN pm.post_id END"
 			. " LEFT JOIN {$wpdb->term_relationships} tr ON p.object_type = 'menu_item' AND tr.object_id = p.object_id"
 			. " LEFT JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id AND tt.taxonomy = 'nav_menu'"
 			. " LEFT JOIN {$wpdb->terms} t ON t.term_id = tt.term_id"

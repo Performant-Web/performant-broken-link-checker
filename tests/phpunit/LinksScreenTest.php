@@ -241,7 +241,11 @@ class LinksScreenTest extends WP_UnitTestCase {
 		global $wpdb;
 		$post_id = self::factory()->post->create();
 		for ( $i = 0; $i < 60; $i++ ) {
-			$this->link( "https://example.com/{$i}", 'broken', array( 'first_failed' => '2026-01-01 00:00:00' ), array( 'post', $post_id, "Link {$i}" ) );
+			$id = $this->link( "https://example.com/{$i}", 'broken', array( 'first_failed' => '2026-01-01 00:00:00' ), array( 'post', $post_id, "Link {$i}" ) );
+			if ( 0 === $i % 2 ) {
+				$this->links->replace_places( 'comment', 100 + $i, array( array( 'link_id' => $id, 'field' => 'comment_content', 'link_text' => '' ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+				$this->links->replace_places( 'widget', 200 + $i, array( array( 'link_id' => $id, 'field' => 'text-2', 'link_text' => '' ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+			}
 		}
 
 		$before = $wpdb->num_queries;
