@@ -296,7 +296,7 @@ final class LinksTable extends \WP_List_Table {
 	protected function column_url( $item ): string {
 		$url    = (string) $item['url'];
 		$target = 'external' === $item['kind'] ? ' target="_blank" rel="noopener noreferrer"' : '';
-		$html   = sprintf( '<a href="%s"%s>%s</a>', esc_url( $url ), $target, esc_html( $url ) );
+		$html   = sprintf( '<a href="%s" style="overflow-wrap:anywhere"%s>%s</a>', esc_url( $url ), $target, esc_html( $url ) );
 		return $html . $this->row_actions( LinkActions::row_actions( $item, $this->places[ (int) $item['id'] ] ?? array() ) );
 	}
 

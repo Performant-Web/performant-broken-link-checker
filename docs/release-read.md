@@ -46,7 +46,7 @@ Not exercised against real multisite by hand (PHPUnit multisite only).
 | Search and filter by URL and text | `test_search_by_url_and_link_text_and_filter_by_post_type_and_menus` |
 | Exclude domains and URLs, post types | `test_a_host_covers_itself_and_its_subdomains_only`, `test_a_scan_makes_no_request_to_an_ignored_host`, `perflinks_post_types` filter test above |
 | Multisite | see Security look |
-| Bulk recheck, unlink, ignore | `LinkActionsTest` (bulk nonce, row action refused on a bulk request); bulk was not clicked by hand |
+| Bulk recheck, unlink, ignore | `LinkActionsTest` (bulk nonce, row action refused on a bulk request); bulk Recheck and Not broken clicked by hand |
 
 Other v0.1 flows: F2 Scan now and Cancel (`test_a_second_start_is_refused_and_cancel_stops_before_the_next_batch`, e2e Scan now; by hand: Scan now, results after about 20 s), F3 (`ClassifierTest`), F7 WP-CLI (`CliTest`), F8 diagnostics (`DiagnosticsTest`, `SiteHealthTest`), caps (`test_links_cap_refuses_new_urls_and_keeps_existing_ones`).
 
@@ -56,11 +56,11 @@ Dev site, Chrome, admin. One post with five links (four to lab paths, one image)
 
 | Flow | 1280 px | 390 px |
 | --- | --- | --- |
-| Open Tools → Broken Links, before a scan | Status line "No scan has run yet · 5 links", settings, empty table "No scan has run yet." Clear. | Not taken separately |
-| Scan now | Notice, then results after a reload: 5 Broken, 1 Could not verify. The page did not move while loading. | Not run |
+| Open Tools → Broken Links, before a scan | Status line "No scan has run yet · 5 links", settings, empty table "No scan has run yet." Clear. | See second pass below |
+| Scan now | Notice, then results after a reload: 5 Broken, 1 Could not verify. The page did not move while loading. | See second pass below |
 | Results table | Status, reason and code, places with link text, dates all readable. | Only the URL shows; Status and the rest sit behind each row's toggle, with a large blank gap per row (issue #105). The page scrolled sideways by 22 px (the Send to field; fixed here). |
-| Edit URL | The page names the post that will change; Save; notice "Updated 1 post. Each has a revision you can restore."; post changed. | Not run |
-| Unlink | Same page pattern; link text kept; 3 revisions in total. | Not run |
+| Edit URL | The page names the post that will change; Save; notice "Updated 1 post. Each has a revision you can restore."; post changed. | See second pass below |
+| Unlink | Same page pattern; link text kept; 3 revisions in total. | See second pass below |
 | Deactivate | Both tables kept, no events left, options kept. | n/a |
 | Uninstall (`wp plugin uninstall --skip-delete`) | 0 tables, 0 `perflinks_` options. | n/a |
 
@@ -68,15 +68,35 @@ Seen and not a defect: the lab paths are on the site's own host, so they are tre
 
 Console showed one `ERR_NAME_NOT_RESOLVED` per admin page: the sandbox has no network (WordPress's own admin requests), not from our files.
 
+## Used by hand, second pass (issue #113)
+
+Dev site, Chrome, admin, 1280 px and 390 px, a screenshot of each looked at. Content: a post with a very long title, a 170-character URL and six links; a second post with two links; an empty state; a cancelled scan; broken, could-not-verify and OK rows.
+
+| Flow | 1280 px | 390 px |
+| --- | --- | --- |
+| Empty state, before a scan | Status line and "No scan has run yet." Clear. | Clear (seen with the scan-running screenshot below). |
+| Scan running | "Scan running", Scan now disabled, Cancel, "Finding links…" then "Checked 4 of 4 links", rows "Not checked yet" beside finished ones. Readable. | Same; Cancel beside the disabled Scan now. The Send to field ran 22 px past the screen (see Found). |
+| Results with a long URL, name and text | Long post title wraps in the places column; status, reason and code readable. | The long URL ran past the screen and the page scrolled sideways by 68 px (see Found). After the fix the page is 390 px wide. The per-row gap is still #105. |
+| Edit URL page and its notice | Names the post; Save, Cancel. | Fits, the long current URL wraps. Notice "Updated 1 post. Each has a revision you can restore." fits. |
+| Unlink page and its notice | Names the post and says the text stays. | Fits; notice fits. |
+| Bulk Recheck | Notice "Recheck queued for 3 links. Results appear in a minute or two." | Not separately; bulk Not broken below. |
+| Bulk Not broken, Ignored tab | Ignored tab lists links and sites with Remove. | Notice "Added 2 links to the ignore list."; the tab fits, the empty Broken tab reads "No broken links found in the last scan (…)". |
+| Cancel | Notice "Scan cancelled."; status line "(cancelled)"; results kept; a link stays Broken with "failed 2 times". | Same. |
+
+Not done, and why:
+
+- **Update to the final URL:** needs an outside host that redirects; the sandbox has no network and an internal redirect is not checked over HTTP.
+- **Email by hand:** the dev stack has no mail sink to read. `test_three_new_broken_links_give_one_email_to_the_address_and_empty_the_list` covers it.
+- **Real multisite, right-to-left and the large fixture:** as before.
+- **Block and Classic editor saves:** the e2e "alongside" specs cover them.
+
 ## Found
 
-- Send to field wider than a 390 px screen, causing sideways scrolling: fixed here (`test_the_address_field_never_grows_wider_than_a_phone_screen`).
+- Send to field wider than a 390 px screen, causing sideways scrolling. The first fix capped the input, but the form is a flex item sized by the 25em field, so the cap never applied. Fixed by capping the form (`test_the_settings_form_is_capped_to_its_row_so_the_field_cannot_stretch_it`).
+- A long unbroken URL in the results table widened the phone page. Fixed with `overflow-wrap:anywhere` on the link (`test_a_long_url_may_break_anywhere_so_it_cannot_widen_a_phone_screen`).
 - Phone results table hides the status: #105.
 
 ## Not checked
 
 - The three-check timing with real external hosts (no network in the sandbox; covered by tests and the link lab).
-- Bulk actions, Update to the final URL, the Ignored tab, Cancel and the email by hand.
-- The 390 px width of Edit URL, Unlink, notices and the scan-running state; screenshot of the scan-running state at either width.
 - Real multisite, right-to-left, and the large fixture (the nightly job runs the last two).
-- Block editor and Classic Editor saves by hand (e2e "alongside" specs cover them).

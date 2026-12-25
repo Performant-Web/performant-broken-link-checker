@@ -150,7 +150,7 @@ final class ScanControls {
 	private static function settings_form(): void {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only refills the field after a refused save.
 		$typed = isset( $_GET['perflinks_email_to'] ) ? sanitize_text_field( wp_unslash( $_GET['perflinks_email_to'] ) ) : '';
-		printf( '<form method="post" action="%s" style="margin:0;display:flex;flex-wrap:wrap;align-items:center;gap:8px;">', esc_url( admin_url( 'admin-post.php' ) ) );
+		printf( '<form method="post" action="%s" style="margin:0;max-width:100%%;display:flex;flex-wrap:wrap;align-items:center;gap:8px;">', esc_url( admin_url( 'admin-post.php' ) ) );
 		printf( '<input type="hidden" name="action" value="%s">', esc_attr( self::SAVE ) );
 		wp_nonce_field( self::SETTINGS_NONCE );
 		self::checkbox( 'perflinks_weekly', __( 'Scan automatically every week', 'performant-broken-link-checker' ), (bool) Settings::get( 'weekly' ) );
