@@ -100,6 +100,9 @@ final class Cli {
 	 * default: broken
 	 * ---
 	 *
+	 * [--found-in=<kind>]
+	 * : Only links found in posts, comments, fields, widgets or template-parts.
+	 *
 	 * [--format=<format>]
 	 * : Output format.
 	 * ---
@@ -122,8 +125,14 @@ final class Cli {
 	public function list_( array $args, array $assoc_args ): void {
 		$status = (string) ( $assoc_args['status'] ?? 'broken' );
 		$format = (string) ( $assoc_args['format'] ?? 'table' );
+		$found  = (string) ( $assoc_args['found-in'] ?? '' );
+		if ( '' !== $found && ! isset( Links::FOUND_IN[ $found ] ) ) {
+			/* translators: %s: the values allowed, comma separated. */
+			\WP_CLI::error( sprintf( __( '--found-in must be one of %s.', 'performant-broken-link-checker' ), implode( ', ', array_keys( Links::FOUND_IN ) ) ) );
+			return;
+		}
 		try {
-			$rows = self::rows( $status );
+			$rows = self::rows( $status, self::PAGE_SIZE, $found );
 		} catch ( \InvalidArgumentException $error ) {
 			\WP_CLI::error( $error->getMessage() );
 			return;
@@ -174,10 +183,11 @@ final class Cli {
 	 *
 	 * @param string $status    A key of STATUSES.
 	 * @param int    $page_size Rows per query.
+	 * @param string $found_in  A key of Links::FOUND_IN, or empty.
 	 * @return \Generator<int, array<string, mixed>>
 	 * @throws \InvalidArgumentException For an unknown status.
 	 */
-	public static function rows( string $status, int $page_size = self::PAGE_SIZE ): \Generator {
+	public static function rows( string $status, int $page_size = self::PAGE_SIZE, string $found_in = '' ): \Generator {
 		if ( ! isset( self::STATUSES[ $status ] ) ) {
 			// phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Printed in the shell by WP_CLI::error(), never in HTML.
 			throw new \InvalidArgumentException(
@@ -190,7 +200,7 @@ final class Cli {
 			);
 			// phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
 		}
-		return self::pages( self::STATUSES[ $status ], 'all' === $status, max( 1, $page_size ) );
+		return self::pages( self::STATUSES[ $status ], 'all' === $status, max( 1, $page_size ), $found_in );
 	}
 
 	/**
@@ -209,13 +219,14 @@ final class Cli {
 	 * @param string[] $statuses        Statuses; none for every status.
 	 * @param bool     $include_ignored Whether ignored rows are included.
 	 * @param int      $page_size       Rows per query.
+	 * @param string   $found_in        A key of Links::FOUND_IN, or empty.
 	 * @return \Generator<int, array<string, mixed>>
 	 */
-	private static function pages( array $statuses, bool $include_ignored, int $page_size ): \Generator {
+	private static function pages( array $statuses, bool $include_ignored, int $page_size, string $found_in ): \Generator {
 		$links  = new Links();
 		$offset = 0;
 		do {
-			$page = $links->export_page( $statuses, $include_ignored, $page_size, $offset );
+			$page = $links->export_page( $statuses, $include_ignored, $page_size, $offset, $found_in );
 			foreach ( $page as $row ) {
 				yield self::row( $row );
 			}
