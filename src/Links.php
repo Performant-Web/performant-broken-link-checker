@@ -21,6 +21,17 @@ final class Links {
 	public const MAX_PLACES = 200000;
 
 	/**
+	 * The "Found in" values (screen and `--found-in`) and the object type each stands for.
+	 */
+	public const FOUND_IN = array(
+		'posts'          => 'post',
+		'comments'       => 'comment',
+		'fields'         => 'postmeta',
+		'widgets'        => 'widget',
+		'template-parts' => 'template_part',
+	);
+
+	/**
 	 * Columns update_check() may write, with their formats.
 	 */
 	private const CHECK_FIELDS = array(
@@ -361,7 +372,7 @@ final class Links {
 	/**
 	 * One page of links not ignored, for the results screen, in two queries (the rows and their total).
 	 * The filter: `statuses` (none: every status), `search` (in the URL and the link text), `type` (a
-	 * post type, or `menus`), and `by_failure` (newest first failure first; otherwise newest check first).
+	 * post type, or `menus`), `found_in` (a key of FOUND_IN), and `by_failure` (newest first failure first; otherwise newest check first).
 	 *
 	 * @param array<string, mixed> $filter The filter.
 	 * @param int                  $limit  Rows per page.
@@ -390,12 +401,17 @@ final class Links {
 	 * @param bool     $include_ignored Whether ignored links are included.
 	 * @param int      $limit           Rows per page.
 	 * @param int      $offset          Rows to skip.
+	 * @param string   $found_in        A key of FOUND_IN, or empty for every kind of place.
 	 * @return array<int, array<string, mixed>>
 	 */
-	public function export_page( array $statuses, bool $include_ignored, int $limit, int $offset ): array {
+	public function export_page( array $statuses, bool $include_ignored, int $limit, int $offset, string $found_in = '' ): array {
 		global $wpdb;
 		$where  = array( $include_ignored ? '1 = 1' : 'l.ignored = 0' );
 		$values = array( Lifecycle::places_table(), Lifecycle::links_table() );
+		if ( isset( self::FOUND_IN[ $found_in ] ) ) {
+			$where[] = 'l.id IN (SELECT f.link_id FROM %i f WHERE f.object_type = %s)';
+			array_push( $values, Lifecycle::places_table(), self::FOUND_IN[ $found_in ] );
+		}
 		if ( $statuses ) {
 			$where[] = 'l.status IN (' . implode( ', ', array_fill( 0, count( $statuses ), '%s' ) ) . ')';
 			array_push( $values, ...array_values( array_map( 'strval', $statuses ) ) );
@@ -460,6 +476,12 @@ final class Links {
 			$like    = '%' . $wpdb->esc_like( $search ) . '%';
 			$where[] = '(l.url LIKE %s OR EXISTS (SELECT 1 FROM %i s WHERE s.link_id = l.id AND s.link_text LIKE %s))';
 			array_push( $values, $like, Lifecycle::places_table(), $like );
+		}
+		$found_in = (string) ( $filter['found_in'] ?? '' );
+		if ( isset( self::FOUND_IN[ $found_in ] ) ) {
+			// Covered by the (object_type, object_id, link_id) index.
+			$where[] = 'l.id IN (SELECT f.link_id FROM %i f WHERE f.object_type = %s)';
+			array_push( $values, Lifecycle::places_table(), self::FOUND_IN[ $found_in ] );
 		}
 		$type = (string) ( $filter['type'] ?? '' );
 		if ( '' !== $type ) {

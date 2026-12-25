@@ -140,6 +140,30 @@ final class LinksTable extends \WP_List_Table {
 	}
 
 	/**
+	 * The Found in filter asked for: a key of Links::FOUND_IN, or empty.
+	 */
+	public function found_in(): string {
+		$value = isset( $_GET['found_in'] ) ? sanitize_key( wp_unslash( $_GET['found_in'] ) ) : '';
+		return isset( Links::FOUND_IN[ $value ] ) ? $value : '';
+	}
+
+	/**
+	 * The Found in options: value => label, in the order shown.
+	 *
+	 * @return array<string, string>
+	 */
+	private static function found_in_labels(): array {
+		return array(
+			''               => __( 'All places', 'performant-broken-link-checker' ),
+			'posts'          => __( 'Posts and pages', 'performant-broken-link-checker' ),
+			'comments'       => __( 'Comments', 'performant-broken-link-checker' ),
+			'fields'         => __( 'Custom fields', 'performant-broken-link-checker' ),
+			'widgets'        => __( 'Widgets', 'performant-broken-link-checker' ),
+			'template-parts' => __( 'Template parts', 'performant-broken-link-checker' ),
+		);
+	}
+
+	/**
 	 * Rows per status, once prepare_items() has read them; for the status line.
 	 *
 	 * @return array<string, int>
@@ -163,6 +187,7 @@ final class LinksTable extends \WP_List_Table {
 				'statuses'   => $statuses,
 				'search'     => $this->search(),
 				'type'       => $this->type(),
+				'found_in'   => $this->found_in(),
 				'by_failure' => (bool) array_intersect( $statuses, self::FAILING ),
 			),
 			self::PER_PAGE,
@@ -243,8 +268,26 @@ final class LinksTable extends \WP_List_Table {
 			printf( '<option value="%s"%s>%s</option>', esc_attr( (string) $value ), selected( $this->type(), (string) $value, false ), esc_html( $label ) );
 		}
 		echo '</select>';
+		$this->found_in_select();
 		submit_button( __( 'Filter', 'performant-broken-link-checker' ), '', 'filter_action', false );
 		echo '</div>';
+	}
+
+	/**
+	 * The Found in select; counts come from the last scan, so it adds no query.
+	 */
+	private function found_in_select(): void {
+		$last   = get_option( Scanner::LAST_SCAN );
+		$counts = is_array( $last ) && isset( $last['places_by_source'] ) && is_array( $last['places_by_source'] ) ? $last['places_by_source'] : null;
+		echo '<label class="screen-reader-text" for="perflinks-found-in">' . esc_html__( 'Filter by kind of place', 'performant-broken-link-checker' ) . '</label>';
+		echo '<select name="found_in" id="perflinks-found-in">';
+		foreach ( self::found_in_labels() as $value => $label ) {
+			if ( null !== $counts && '' !== $value ) {
+				$label .= ' (' . number_format_i18n( (int) ( $counts[ Links::FOUND_IN[ $value ] ] ?? 0 ) ) . ')';
+			}
+			printf( '<option value="%s"%s>%s</option>', esc_attr( $value ), selected( $this->found_in(), $value, false ), esc_html( $label ) );
+		}
+		echo '</select>';
 	}
 
 	/**
@@ -254,6 +297,9 @@ final class LinksTable extends \WP_List_Table {
 		$last_scan = get_option( Scanner::LAST_SCAN );
 		if ( '' !== $this->search() ) {
 			esc_html_e( 'No links match your search.', 'performant-broken-link-checker' );
+		} elseif ( '' !== $this->found_in() ) {
+			/* translators: %s: a kind of place, such as Comments. */
+			echo esc_html( sprintf( __( 'No links found in %s.', 'performant-broken-link-checker' ), self::found_in_labels()[ $this->found_in() ] ) );
 		} elseif ( ! is_array( $last_scan ) ) {
 			esc_html_e( 'No scan has run yet.', 'performant-broken-link-checker' );
 		} elseif ( 'broken' === $this->current_tab() ) {

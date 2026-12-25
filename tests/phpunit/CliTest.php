@@ -124,6 +124,15 @@ class CliTest extends WP_UnitTestCase {
 		$this->assertSame( 3, $queries );
 	}
 
+	public function test_found_in_lists_only_links_in_that_kind_of_place() {
+		$ids = $this->store_links();
+		$id  = reset( $ids );
+		( new Links() )->replace_places( 'comment', 9, array( array( 'link_id' => (int) $id, 'field' => 'comment_content', 'link_text' => '' ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+
+		$this->assertSame( array( (int) $id ), array_column( iterator_to_array( Cli::rows( 'all', 100, 'comments' ), false ), 'id' ) );
+		$this->assertSame( array(), iterator_to_array( Cli::rows( 'all', 100, 'widgets' ), false ) );
+	}
+
 	public function test_an_unknown_status_is_rejected() {
 		$this->expectException( \InvalidArgumentException::class );
 		$this->expectExceptionMessage( 'Unknown status nope. Use one of: broken, server_error, failing, unverified, redirected, ok, unchecked, all.' );

@@ -36,7 +36,7 @@ final class LinkActions {
 	/**
 	 * The arguments that bring the user back to the same tab, search and page.
 	 */
-	private const KEEP = array( 'status', 's', 'link_type', 'paged' );
+	private const KEEP = array( 'status', 's', 'link_type', 'found_in', 'paged' );
 
 	/**
 	 * The edit page's validation error, shown when the page is drawn in this request.

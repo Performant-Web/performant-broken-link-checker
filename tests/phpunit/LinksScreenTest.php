@@ -237,6 +237,46 @@ class LinksScreenTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( '<p class="perflinks-status">The plugin&#039;s tables are missing.</p>', $html );
 	}
 
+	public function test_the_found_in_select_filters_counts_and_has_its_own_empty_state() {
+		update_option( Scanner::LAST_SCAN, array( 'finished' => '2026-01-02 00:00:00', 'places_by_source' => array( 'comment' => 4, 'widget' => 2 ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+		$post_id = self::factory()->post->create();
+		$in_post = $this->link( 'https://example.com/p', 'broken', array(), array( 'post', $post_id, 'P' ) );
+		$html    = $this->render();
+
+		$this->assertStringContainsString( 'name="found_in"', $html );
+		$this->assertStringContainsString( 'Filter by kind of place', $html );
+		$this->assertStringContainsString( 'Comments (4)', $html );
+		$this->assertStringContainsString( 'Widgets (2)', $html );
+		$this->assertStringContainsString( 'Template parts (0)', $html );
+		$this->assertSame( array( $in_post ), $this->ids( array( 'found_in' => 'posts' ) ) );
+		$this->assertStringContainsString( 'No links found in Comments.', $this->render( array( 'found_in' => 'comments' ) ) );
+
+		delete_option( Scanner::LAST_SCAN );
+		$this->assertStringNotContainsString( 'Comments (', $this->render() );
+	}
+
+	public function test_a_page_of_fifty_rows_filtered_by_found_in_makes_six_queries_or_fewer() {
+		global $wpdb;
+		for ( $i = 0; $i < 60; $i++ ) {
+			$id = $this->link( "https://example.com/{$i}", 'broken', array( 'first_failed' => '2026-01-01 00:00:00' ) );
+			$this->links->replace_places( 'comment', 100 + $i, array( array( 'link_id' => $id, 'field' => 'comment_content', 'link_text' => '' ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+		}
+		$_GET   = array( 'found_in' => 'comments' );
+		$before = $wpdb->num_queries;
+		$html   = $this->render_table();
+
+		$this->assertLessThanOrEqual( 6, $wpdb->num_queries - $before );
+		$this->assertSame( 150, substr_count( $html, 'https://example.com/' ) );
+	}
+
+	public function test_actions_keep_the_found_in_filter() {
+		$_REQUEST = array( 'found_in' => 'comments', 'status' => 'all' ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+		$kept     = \Performant\BrokenLinkChecker\Admin\LinkActions::kept();
+		$_REQUEST = array();
+
+		$this->assertSame( 'comments', $kept['found_in'] );
+	}
+
 	public function test_a_page_of_fifty_rows_makes_six_queries_or_fewer() {
 		global $wpdb;
 		$post_id = self::factory()->post->create();

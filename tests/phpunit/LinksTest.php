@@ -56,6 +56,23 @@ class LinksTest extends WP_UnitTestCase {
 		$this->assertSame( array( 'widget' => 1 ), $this->links->count_places_by_type() );
 	}
 
+	public function test_found_in_returns_the_links_placed_in_each_kind_of_place() {
+		$urls = array( 'posts' => 'post', 'comments' => 'comment', 'fields' => 'postmeta', 'widgets' => 'widget', 'template-parts' => 'template_part' ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+		$ids  = array();
+		$n    = 1;
+		foreach ( $urls as $key => $type ) {
+			$url         = "https://example.com/{$key}";
+			$ids[ $key ] = $this->links->upsert_many( array( $url ) )[ $url ];
+			$this->links->replace_places( $type, $n++, array( array( 'link_id' => $ids[ $key ], 'field' => 'f', 'link_text' => '' ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+		}
+		foreach ( $ids as $key => $id ) {
+			$this->assertSame( array( $id ), array_map( 'intval', array_column( $this->links->page( array( 'found_in' => $key ), 10, 0 )['rows'], 'id' ) ), $key );
+			$this->assertSame( array( $id ), array_map( 'intval', array_column( $this->links->export_page( array(), false, 10, 0, $key ), 'id' ) ), "export {$key}" );
+		}
+		$this->assertSame( 5, $this->links->page( array( 'found_in' => 'nope' ), 10, 0 )['total'] );
+		$this->assertSame( 0, $this->links->page( array( 'found_in' => 'comments', 'type' => 'page' ), 10, 0 )['total'] ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+	}
+
 	public function test_upsert_many_stores_each_url_once_in_two_queries() {
 		global $wpdb;
 		$stored = $this->links->upsert_many( array( 'https://example.com/a' ) );
