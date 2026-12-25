@@ -245,6 +245,53 @@ class ScannerTest extends WP_UnitTestCase {
 		$this->assertSame( "The plugin's tables are missing.", Scanner::status()['last_error'] );
 	}
 
+	public function test_a_state_saved_by_v0_1_at_the_menu_stage_resumes_at_menus_and_counts_places() {
+		self::factory()->post->create( array( 'post_content' => '<a href="https://93.184.215.14/p">p</a>' ) );
+		$this->forget_everything_found();
+		$state = array(
+			'phase' => 'finding',
+			'stage' => 'menu',
+			'after' => 0,
+		);
+
+		$result = Scanner::run_batch( $state, microtime( true ) + 20 );
+
+		$this->assertSame( 'checking', $result['state']['phase'] );
+		$this->assertSame( array(), $result['state']['places_by_source'], 'Posts were not read.' );
+	}
+
+	public function test_the_places_cap_is_filled_by_posts_before_menu_links() {
+		self::factory()->post->create( array( 'post_content' => '<a href="https://93.184.215.14/p">p</a>' ) );
+		wp_update_nav_menu_item(
+			wp_create_nav_menu( 'Cap' ),
+			0,
+			array(
+				'menu-item-type'   => 'custom',
+				'menu-item-url'    => 'https://93.184.215.17/menu',
+				'menu-item-title'  => 'Menu',
+				'menu-item-status' => 'publish',
+			)
+		);
+		$this->forget_everything_found();
+		add_filter( 'perflinks_max_places', fn() => 1 );
+
+		Scanner::start();
+		$this->run_scan();
+		remove_all_filters( 'perflinks_max_places' );
+
+		$this->assertSame( array( 'post' => 1 ), get_option( Scanner::LAST_SCAN )['places_by_source'] );
+	}
+
+	public function test_a_full_scan_records_the_places_per_object_type() {
+		self::factory()->post->create( array( 'post_content' => '<a href="https://93.184.215.14/p">p</a>' ) );
+		$this->forget_everything_found();
+
+		Scanner::start();
+		$this->run_scan();
+
+		$this->assertSame( array( 'post' => 1 ), get_option( Scanner::LAST_SCAN )['places_by_source'] );
+	}
+
 	/**
 	 * Runs the scan's cron hook until it stops, returning each batch's progress.
 	 *

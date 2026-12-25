@@ -36,6 +36,26 @@ class LinksTest extends WP_UnitTestCase {
 		parent::tear_down();
 	}
 
+	public function test_replace_object_with_a_field_leaves_the_objects_other_fields() {
+		$block = array(
+			array(
+				'url'   => 'https://example.com/b',
+				'field' => 'block',
+			),
+		);
+		$text  = array(
+			array(
+				'url'   => 'https://example.com/t',
+				'field' => 'text',
+			),
+		);
+		$this->links->replace_object( 'widget', 3, $block );
+		$this->links->replace_object( 'widget', 3, $text, 'text' );
+		$this->links->replace_object( 'widget', 3, array(), 'text' );
+
+		$this->assertSame( array( 'widget' => 1 ), $this->links->count_places_by_type() );
+	}
+
 	public function test_upsert_many_stores_each_url_once_in_two_queries() {
 		global $wpdb;
 		$stored = $this->links->upsert_many( array( 'https://example.com/a' ) );

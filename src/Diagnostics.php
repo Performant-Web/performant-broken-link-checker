@@ -199,7 +199,14 @@ final class Diagnostics {
 	private function last_scan(): array {
 		$last = get_option( Scanner::LAST_SCAN );
 		if ( ! is_array( $last ) ) {
-			return array( 'Last scan' => 'none' );
+			return array(
+				'Last scan'        => 'none',
+				'Places by source' => 'not yet counted',
+			);
+		}
+		$by_source = array();
+		foreach ( (array) ( $last['places_by_source'] ?? array() ) as $type => $count ) {
+			$by_source[] = $type . ' ' . (int) $count;
 		}
 		return array(
 			'Last scan started (UTC)'  => (string) ( $last['started'] ?? '' ),
@@ -207,6 +214,7 @@ final class Diagnostics {
 			'Last scan checked'        => (string) (int) ( $last['checked'] ?? 0 ),
 			'Last scan cancelled'      => self::yes_no( ! empty( $last['cancelled'] ) ),
 			'Last scan trigger'        => (string) ( $last['trigger'] ?? '' ),
+			'Places by source'         => isset( $last['places_by_source'] ) ? ( $by_source ? implode( ', ', $by_source ) : 'none' ) : 'not yet counted',
 		);
 	}
 
