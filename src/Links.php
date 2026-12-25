@@ -124,14 +124,20 @@ final class Links {
 	 * @param string                                                            $object_type `post` or `menu_item`.
 	 * @param int                                                               $object_id   The object's id.
 	 * @param array<int, array{url: string, field: string, link_text?: string}> $places      In document order.
+	 * @param string|null                                                       $field       Replace only this field's places (null: all of the object's).
 	 */
-	public function replace_object( string $object_type, int $object_id, array $places ): void {
+	public function replace_object( string $object_type, int $object_id, array $places, ?string $field = null ): void {
 		global $wpdb;
-		$where            = array(
+		$where   = array(
 			'object_type' => $object_type,
 			'object_id'   => $object_id,
 		);
-		$deleted          = $this->quietly( fn() => $wpdb->delete( Lifecycle::places_table(), $where, array( '%s', '%d' ) ) );
+		$formats = array( '%s', '%d' );
+		if ( null !== $field ) {
+			$where['field'] = substr( $field, 0, 40 );
+			$formats[]      = '%s';
+		}
+		$deleted          = $this->quietly( fn() => $wpdb->delete( Lifecycle::places_table(), $where, $formats ) );
 		$this->row_counts = array();
 		$by_hash          = array();
 		foreach ( $places as $place ) {
@@ -479,6 +485,21 @@ final class Links {
 			return array( "p.object_type = 'menu_item'", array() );
 		}
 		return array( "p.object_type = 'post' AND po.post_type = %s", array( $type ) );
+	}
+
+	/**
+	 * Places per object type, for diagnostics: counts only.
+	 *
+	 * @return array<string, int>
+	 */
+	public function count_places_by_type(): array {
+		global $wpdb;
+		$rows = (array) $this->quietly( fn() => $wpdb->get_results( $wpdb->prepare( 'SELECT object_type, COUNT(*) AS n FROM %i GROUP BY object_type ORDER BY object_type', Lifecycle::places_table() ), ARRAY_A ) );
+		$out  = array();
+		foreach ( $rows as $row ) {
+			$out[ (string) $row['object_type'] ] = (int) $row['n'];
+		}
+		return $out;
 	}
 
 	/**

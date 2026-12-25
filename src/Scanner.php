@@ -7,20 +7,17 @@
 
 namespace Performant\BrokenLinkChecker;
 
-// phpcs:disable WordPress.DB.DirectDatabaseQuery -- Reads post ids in id order, past the last one read; WP_Query has no "ID greater than".
-
 /**
  * Runs only in the job runner, in batches of at most 25 links or 20 seconds (Must never 4, §8). Finding
- * reads published posts, then custom menu links, 100 at a time, through the same code as a save. Checking
+ * reads each place Sources lists, one batch at a time. Checking
  * reads each link that is not ignored once, by id; every outcome goes through Rechecks.
  */
 final class Scanner {
 
-	public const JOB             = 'scan';
-	public const LAST_SCAN       = 'perflinks_last_scan';
-	public const TIME_LIMIT      = 20;
-	public const OBJECTS_PER_RUN = 100;
-	public const LINKS_PER_RUN   = 25;
+	public const JOB           = 'scan';
+	public const LAST_SCAN     = 'perflinks_last_scan';
+	public const TIME_LIMIT    = 20;
+	public const LINKS_PER_RUN = 25;
 
 	/**
 	 * The clock for deadlines and the throttle; null for microtime(). Tests inject a fake.
@@ -85,6 +82,7 @@ final class Scanner {
 				'phase'    => 'finding',
 				'stage'    => 'posts',
 				'after'    => 0,
+				'seen'     => array(),
 				'carry'    => array(),
 				'done'     => 0,
 				'total'    => 0,
@@ -192,43 +190,28 @@ final class Scanner {
 	}
 
 	/**
-	 * Finding: one chunk of posts or menu items; after the last, remove orphans and start checking.
+	 * Finding: one batch from the next source with work left; after the last, remove orphans, count the
+	 * places per source and start checking.
 	 *
 	 * @param array<string, mixed> $state The scan's state.
 	 * @return array<string, mixed>
 	 */
 	private static function find_batch( array $state ): array {
-		$stage = 'menu' === ( $state['stage'] ?? '' ) ? 'menu' : 'posts';
-		$ids   = 'menu' === $stage ? self::menu_item_ids( (int) $state['after'] ) : self::post_ids( (int) $state['after'] );
-		foreach ( $ids as $id ) {
-			if ( 'menu' === $stage ) {
-				Places::on_menu_item_saved( 0, $id );
-			} else {
-				Places::on_save_post( $id, get_post( $id ) );
-			}
-			$state['after'] = $id;
-		}
-		if ( count( $ids ) === self::OBJECTS_PER_RUN ) {
-			return $state;
-		}
-		if ( 'posts' === $stage ) {
-			return array_merge(
-				$state,
-				array(
-					'stage' => 'menu',
-					'after' => 0,
-				)
-			);
+		$step = Sources::step( $state );
+		if ( ! $step['done'] ) {
+			return $step['state'];
 		}
 		$links = new Links();
 		$links->delete_orphans();
 		return array_merge(
 			$state,
 			array(
-				'phase' => 'checking',
-				'after' => 0,
-				'done'  => 0,
-				'total' => $links->count_checkable(),
+				'phase'            => 'checking',
+				'after'            => 0,
+				'seen'             => array(),
+				'done'             => 0,
+				'total'            => $links->count_checkable(),
+				'places_by_source' => $links->count_places_by_type(),
 			)
 		);
 	}
@@ -287,35 +270,6 @@ final class Scanner {
 	}
 
 	/**
-	 * The next published posts of the scanned types, by id.
-	 *
-	 * @param int $after The last id read.
-	 * @return int[]
-	 */
-	private static function post_ids( int $after ): array {
-		global $wpdb;
-		$types = Places::post_types();
-		if ( ! $types ) {
-			return array();
-		}
-		$in  = implode( ', ', array_fill( 0, count( $types ), '%s' ) );
-		$sql = "SELECT ID FROM %i WHERE post_status = 'publish' AND post_type IN ({$in}) AND ID > %d ORDER BY ID ASC LIMIT %d";
-		return array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( $sql, $wpdb->posts, ...array_merge( $types, array( $after, self::OBJECTS_PER_RUN ) ) ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $sql is fixed text and placeholders built above.
-	}
-
-	/**
-	 * The next custom menu links, by id.
-	 *
-	 * @param int $after The last id read.
-	 * @return int[]
-	 */
-	private static function menu_item_ids( int $after ): array {
-		global $wpdb;
-		$sql = "SELECT p.ID FROM %i p JOIN %i m ON m.post_id = p.ID AND m.meta_key = '_menu_item_type' AND m.meta_value = 'custom' WHERE p.post_type = 'nav_menu_item' AND p.ID > %d ORDER BY p.ID ASC LIMIT %d";
-		return array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( $sql, $wpdb->posts, $wpdb->postmeta, $after, self::OBJECTS_PER_RUN ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- $sql is fixed text.
-	}
-
-	/**
 	 * Save the last scan's summary, not autoloaded, for the screen's empty state and status line.
 	 *
 	 * @param array<string, mixed> $state     The scan's state.
@@ -326,11 +280,12 @@ final class Scanner {
 		update_option(
 			self::LAST_SCAN,
 			array(
-				'started'   => gmdate( 'Y-m-d H:i:s', $started ? (int) $started : time() ),
-				'finished'  => gmdate( 'Y-m-d H:i:s' ),
-				'checked'   => (int) ( $state['done'] ?? 0 ),
-				'cancelled' => $cancelled,
-				'trigger'   => (string) ( $state['trigger'] ?? 'manual' ),
+				'started'          => gmdate( 'Y-m-d H:i:s', $started ? (int) $started : time() ),
+				'finished'         => gmdate( 'Y-m-d H:i:s' ),
+				'checked'          => (int) ( $state['done'] ?? 0 ),
+				'cancelled'        => $cancelled,
+				'trigger'          => (string) ( $state['trigger'] ?? 'manual' ),
+				'places_by_source' => (array) ( $state['places_by_source'] ?? array() ),
 			),
 			false
 		);

@@ -37,6 +37,22 @@ class DiagnosticsTest extends WP_UnitTestCase {
 		parent::tear_down();
 	}
 
+	public function test_places_by_source_is_counted_after_a_scan_and_not_yet_before() {
+		$this->assertStringContainsString( "Places by source: not yet counted\n", ( new Diagnostics() )->text() );
+
+		update_option(
+			Scanner::LAST_SCAN,
+			array(
+				'places_by_source' => array(
+					'menu_item' => 8,
+					'post'      => 1200,
+				),
+			)
+		);
+
+		$this->assertStringContainsString( "Places by source: menu_item 8, post 1200\n", ( new Diagnostics() )->text() );
+	}
+
 	public function test_the_block_has_the_four_sections_and_the_version_table_and_job_facts() {
 		update_option(
 			Scanner::LAST_SCAN,
