@@ -256,4 +256,13 @@ class PlacesTest extends WP_UnitTestCase {
 		global $wpdb;
 		return (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM %i', $table ) );
 	}
+
+	public function test_is_editable_only_for_a_posts_own_content_and_media() {
+		$this->assertTrue( Places::is_editable( array( 'object_type' => 'post', 'field' => 'post_content' ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+		$this->assertTrue( Places::is_editable( array( 'object_type' => 'post', 'field' => 'media:iframe' ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+		$this->assertFalse( Places::is_editable( array( 'object_type' => 'post', 'field' => 'embed_block' ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+		foreach ( Places::READ_ONLY_TYPES as $type ) {
+			$this->assertFalse( Places::is_editable( array( 'object_type' => $type, 'field' => 'post_content' ) ), $type ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+		}
+	}
 }

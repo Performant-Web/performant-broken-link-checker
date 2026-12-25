@@ -7,6 +7,8 @@
 
 namespace Performant\BrokenLinkChecker\Admin;
 
+use Performant\BrokenLinkChecker\Places;
+
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
@@ -120,24 +122,85 @@ final class LinkCells {
 	}
 
 	/**
-	 * One place: a post's title linked to its edit screen, or a menu's name; then the link text.
+	 * One place: where the link is (linked to its edit screen when there is one), then what is shown after it.
 	 *
 	 * @param array<string, mixed> $place A row of Links::places_for().
 	 */
 	private static function place( array $place ): string {
-		if ( 'menu_item' === $place['object_type'] ) {
+		$type = (string) $place['object_type'];
+		$text = '' !== (string) $place['link_text'] ? ' ' . esc_html( sprintf( /* translators: %s: the link's text. */ __( '“%s”', 'performant-broken-link-checker' ), (string) $place['link_text'] ) ) : '';
+		if ( 'menu_item' === $type ) {
 			/* translators: %s: a navigation menu's name. */
 			$where = sprintf( __( 'Menu: %s', 'performant-broken-link-checker' ), (string) $place['menu_name'] );
-			$html  = sprintf( '<a href="%s"%s>%s</a>', esc_url( admin_url( 'nav-menus.php?action=edit&menu=' . (int) $place['menu_id'] ) ), self::LINK_STYLE, esc_html( $where ) );
+			return self::anchor( admin_url( 'nav-menus.php?action=edit&menu=' . (int) $place['menu_id'] ), $where ) . $text;
+		}
+		if ( in_array( $type, Places::READ_ONLY_TYPES, true ) ) {
+			return self::read_only( $type, $place ) . $text;
+		}
+		$title = self::title( (string) $place['post_title'] );
+		// The edit URL is built here rather than with get_edit_post_link(), which would load each post: one query per row.
+		$html = self::anchor( admin_url( 'post.php?action=edit&post=' . (int) $place['object_id'] ), $title );
+		$kind = self::media_label( (string) ( $place['field'] ?? '' ) );
+		if ( '' !== $kind && '' === (string) $place['link_text'] ) {
+			return $html . ' ' . esc_html( $kind );
+		}
+		return $html . ( 'embed_block' === ( $place['field'] ?? '' ) ? ' ' . esc_html( $kind ) : $text );
+	}
+
+	/**
+	 * A place we only read: its label, linked to where the user edits it, then "(edit it there)".
+	 *
+	 * @param string               $type  One of Places::READ_ONLY_TYPES.
+	 * @param array<string, mixed> $place The place.
+	 */
+	private static function read_only( string $type, array $place ): string {
+		$title = self::title( (string) ( $place['parent_title'] ?? '' ) );
+		if ( 'comment' === $type ) {
+			/* translators: %s: the title of the post a comment is on. */
+			$html = self::anchor( admin_url( 'comment.php?action=editcomment&c=' . (int) $place['object_id'] ), sprintf( __( 'Comment on %s', 'performant-broken-link-checker' ), $title ) );
+		} elseif ( 'postmeta' === $type ) {
+			/* translators: %s: the title of the post a custom field belongs to. */
+			$html = self::anchor( admin_url( 'post.php?action=edit&post=' . (int) ( $place['parent_id'] ?? 0 ) ), sprintf( __( 'Custom field on %s', 'performant-broken-link-checker' ), $title ) );
+		} elseif ( 'widget' === $type ) {
+			$html = self::anchor( admin_url( 'widgets.php' ), __( 'Widget', 'performant-broken-link-checker' ) );
 		} else {
-			$title = '' !== (string) $place['post_title'] ? (string) $place['post_title'] : __( '(no title)', 'performant-broken-link-checker' );
-			// The edit URL is built here rather than with get_edit_post_link(), which would load each post: one query per row.
-			$html = sprintf( '<a href="%s"%s>%s</a>', esc_url( admin_url( 'post.php?action=edit&post=' . (int) $place['object_id'] ) ), self::LINK_STYLE, esc_html( $title ) );
+			$html = self::anchor( admin_url( 'site-editor.php?postType=wp_template_part&postId=' . rawurlencode( get_stylesheet() . '//' . (string) ( $place['field'] ?? '' ) ) . '&canvas=edit' ), __( 'Template part', 'performant-broken-link-checker' ) );
 		}
-		if ( '' !== (string) $place['link_text'] ) {
-			/* translators: %s: the link's text. */
-			$html .= ' ' . esc_html( sprintf( __( '“%s”', 'performant-broken-link-checker' ), (string) $place['link_text'] ) );
-		}
-		return $html;
+		return $html . ' ' . esc_html__( '(edit it there)', 'performant-broken-link-checker' );
+	}
+
+	/**
+	 * What a media tag or embed block is called, or empty for ordinary content.
+	 *
+	 * @param string $field The place's field.
+	 */
+	private static function media_label( string $field ): string {
+		$labels = array(
+			'media:iframe' => __( 'Embedded frame', 'performant-broken-link-checker' ),
+			'media:video'  => __( 'Video', 'performant-broken-link-checker' ),
+			'media:audio'  => __( 'Audio', 'performant-broken-link-checker' ),
+			'media:source' => __( 'Embedded media', 'performant-broken-link-checker' ),
+			'embed_block'  => __( 'Embed block (edit it in the editor)', 'performant-broken-link-checker' ),
+		);
+		return $labels[ $field ] ?? '';
+	}
+
+	/**
+	 * A title, or "(no title)".
+	 *
+	 * @param string $title The title.
+	 */
+	private static function title( string $title ): string {
+		return '' !== $title ? $title : __( '(no title)', 'performant-broken-link-checker' );
+	}
+
+	/**
+	 * An underlined link.
+	 *
+	 * @param string $url  The address.
+	 * @param string $text The text, unescaped.
+	 */
+	private static function anchor( string $url, string $text ): string {
+		return sprintf( '<a href="%s"%s>%s</a>', esc_url( $url ), self::LINK_STYLE, esc_html( $text ) );
 	}
 }
