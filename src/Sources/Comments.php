@@ -65,7 +65,7 @@ final class Comments {
 	 *
 	 * @param array<int, string> $seen Unused; one statement finds them all.
 	 */
-	public static function prune( array $seen ): void {
+	public static function prune( array $seen ): void { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter -- Part of the source contract.
 		global $wpdb;
 		$types = Places::post_types();
 		$in    = implode( ', ', array_fill( 0, max( 1, count( $types ) ), '%s' ) );

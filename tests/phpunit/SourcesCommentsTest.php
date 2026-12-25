@@ -21,30 +21,55 @@ use WP_UnitTestCase;
  */
 class SourcesCommentsTest extends WP_UnitTestCase {
 
+	/**
+	 * The post the comments are on.
+	 *
+	 * @var int
+	 */
 	private int $post_id = 0;
 
 	public function set_up() {
 		parent::set_up();
 		perflinks_install_real_tables( $this );
 		Comments::register();
+		// The real tables commit the test's transaction, so comments (the default one too) outlive it.
+		$this->clear_comments();
 		$this->post_id = self::factory()->post->create();
 	}
 
 	public function tear_down() {
 		remove_action( 'deleted_comment', array( Comments::class, 'on_deleted_comment' ) );
+		$this->clear_comments();
 		perflinks_drop_tables();
 		parent::tear_down();
 	}
 
+	private function clear_comments(): void {
+		global $wpdb;
+		$wpdb->query( "DELETE FROM {$wpdb->comments}" );
+	}
+
 	private function comment( string $html, array $extra = array() ): int {
-		return self::factory()->comment->create( array_merge( array( 'comment_post_ID' => $this->post_id, 'comment_content' => $html, 'comment_approved' => '1' ), $extra ) );
+		$args = array_merge(
+			array(
+				'comment_post_ID'  => $this->post_id,
+				'comment_content'  => $html,
+				'comment_approved' => '1',
+			),
+			$extra
+		);
+		return self::factory()->comment->create( $args );
 	}
 
 	/**
 	 * Reads every batch, as a scan's finding does.
 	 */
 	private function scan(): void {
-		$state = array( 'stage' => 'comments', 'after' => 0, 'seen' => array() );
+		$state = array(
+			'stage' => 'comments',
+			'after' => 0,
+			'seen'  => array(),
+		);
 		for ( $i = 0; $i < 20; $i++ ) {
 			$step  = Sources::step( $state );
 			$state = $step['state'];
@@ -57,22 +82,22 @@ class SourcesCommentsTest extends WP_UnitTestCase {
 
 	private function places(): array {
 		global $wpdb;
-		return $wpdb->get_results( 'SELECT p.object_id, p.link_text, l.url FROM ' . Lifecycle::places_table() . " p JOIN " . Lifecycle::links_table() . " l ON l.id = p.link_id WHERE p.object_type = 'comment' ORDER BY p.id", ARRAY_A );
+		return $wpdb->get_results( 'SELECT p.object_id, p.link_text, l.url FROM ' . Lifecycle::places_table() . ' p JOIN ' . Lifecycle::links_table() . " l ON l.id = p.link_id WHERE p.object_type = 'comment' ORDER BY p.id", ARRAY_A );
 	}
 
 	public function test_an_approved_comment_link_is_a_place_and_the_website_is_not_read() {
-		$id = $this->comment( 'See <a href="https://93.184.215.1/gone">this page</a>', array( 'comment_author_url' => 'https://93.184.215.2/me' ) );
+		$id = $this->comment( 'See <a href="https://93.184.215.14/gone">this page</a>', array( 'comment_author_url' => 'https://93.184.215.15/me' ) );
 		$this->scan();
 
 		$places = $this->places();
 		$this->assertCount( 1, $places );
 		$this->assertSame( (string) $id, (string) $places[0]['object_id'] );
 		$this->assertSame( 'this page', $places[0]['link_text'] );
-		$this->assertSame( 'https://93.184.215.1/gone', $places[0]['url'] );
+		$this->assertSame( 'https://93.184.215.14/gone', $places[0]['url'] );
 	}
 
 	public function test_unapproved_spam_trash_pingbacks_and_comments_on_drafts_are_not_read() {
-		$link = '<a href="https://93.184.215.1/x">x</a>';
+		$link = '<a href="https://93.184.215.14/x">x</a>';
 		$this->comment( $link, array( 'comment_approved' => '0' ) );
 		$this->comment( $link, array( 'comment_approved' => 'spam' ) );
 		$this->comment( $link, array( 'comment_approved' => 'trash' ) );
@@ -85,11 +110,10 @@ class SourcesCommentsTest extends WP_UnitTestCase {
 	}
 
 	public function test_sixty_comments_are_read_in_batches_of_25_by_id_without_offset() {
-		global $wpdb;
 		for ( $i = 1; $i <= 60; $i++ ) {
-			$this->comment( '<a href="https://93.184.215.1/c' . $i . '">c</a>' );
+			$this->comment( '<a href="https://93.184.215.14/c' . $i . '">c</a>' );
 		}
-		$this->wpdb_log_start();
+		add_filter( 'query', array( $this, 'log_query' ) );
 		$sizes = array();
 		$after = 0;
 		do {
@@ -99,22 +123,27 @@ class SourcesCommentsTest extends WP_UnitTestCase {
 		} while ( ! $batch['done'] );
 
 		$this->assertSame( array( 25, 25, 10 ), $sizes );
-		foreach ( $wpdb->queries as $query ) {
-			$this->assertStringNotContainsStringIgnoringCase( 'OFFSET', $query[0] );
+		remove_filter( 'query', array( $this, 'log_query' ) );
+		$this->assertNotEmpty( $this->statements );
+		foreach ( $this->statements as $sql ) {
+			$this->assertStringNotContainsStringIgnoringCase( 'OFFSET', $sql );
 		}
 	}
 
-	private function wpdb_log_start(): void {
-		global $wpdb;
-		$wpdb->queries = array();
-		if ( ! defined( 'SAVEQUERIES' ) ) {
-			define( 'SAVEQUERIES', true );
-		}
-		$wpdb->save_queries = true;
+	/**
+	 * Every statement run since the last call, through the `query` filter.
+	 *
+	 * @var string[]
+	 */
+	private array $statements = array();
+
+	public function log_query( $sql ) {
+		$this->statements[] = $sql;
+		return $sql;
 	}
 
 	public function test_a_comment_marked_spam_loses_its_places_at_the_next_scan() {
-		$id = $this->comment( '<a href="https://93.184.215.1/x">x</a>' );
+		$id = $this->comment( '<a href="https://93.184.215.14/x">x</a>' );
 		$this->scan();
 		$this->assertCount( 1, $this->places() );
 
@@ -126,32 +155,43 @@ class SourcesCommentsTest extends WP_UnitTestCase {
 
 	public function test_deleting_a_comment_removes_its_places_and_orphan_links_in_one_query() {
 		global $wpdb;
-		$shared = 'https://93.184.215.1/shared';
-		$id     = $this->comment( '<a href="' . $shared . '">s</a> <a href="https://93.184.215.1/only">o</a>' );
+		$shared = 'https://93.184.215.14/shared';
+		$id     = $this->comment( '<a href="' . $shared . '">s</a> <a href="https://93.184.215.14/only">o</a>' );
 		self::factory()->post->create( array( 'post_content' => '<a href="' . $shared . '">s</a>' ) );
 		$this->scan();
 
-		$this->wpdb_log_start();
+		add_filter( 'query', array( $this, 'log_query' ) );
 		wp_delete_comment( $id, true );
-		$ours = array_filter( $wpdb->queries, fn( $q ) => false !== strpos( $q[0], Lifecycle::places_table() ) );
-		$wpdb->save_queries = false;
+		remove_filter( 'query', array( $this, 'log_query' ) );
+		$ours = array_filter( $this->statements, fn( $sql ) => false !== strpos( $sql, Lifecycle::places_table() ) );
 
 		$this->assertCount( 1, $ours );
 		$this->assertSame( array(), $this->places() );
 		$urls = $wpdb->get_col( 'SELECT url FROM ' . Lifecycle::links_table() );
 		$this->assertContains( $shared, $urls );
-		$this->assertNotContains( 'https://93.184.215.1/only', $urls );
+		$this->assertNotContains( 'https://93.184.215.14/only', $urls );
 	}
 
 	public function test_a_failing_comment_link_is_failed_once_after_one_check() {
-		$this->comment( '<a href="https://93.184.215.1/x">x</a>' );
+		$this->comment( '<a href="https://93.184.215.14/x">x</a>' );
 		$this->scan();
-		add_filter( 'pre_http_request', fn() => array( 'headers' => array(), 'body' => '', 'response' => array( 'code' => 500, 'message' => '' ), 'cookies' => array() ) );
-		$link = ( new Links() )->find_by_urls( array( 'https://93.184.215.1/x' ) );
-		$link = reset( $link );
+		add_filter(
+			'pre_http_request',
+			fn() => array(
+				'headers'  => array(),
+				'body'     => '',
+				'response' => array(
+					'code'    => 500,
+					'message' => '',
+				),
+				'cookies'  => array(),
+			)
+		);
+		$found = ( new Links() )->find_by_urls( array( 'https://93.184.215.14/x' ) );
+		$link  = ( new Links() )->get( (int) $found[0]['id'] );
 		Scanner::check_links( array( $link ), microtime( true ) + 30 );
 
 		$row = ( new Links() )->get( (int) $link['id'] );
-		$this->assertSame( 'failed_once', $row['status'] );
+		$this->assertSame( 'failed_once', $row['status'], (string) $row['reason'] );
 	}
 }
