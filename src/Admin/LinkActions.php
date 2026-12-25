@@ -75,7 +75,7 @@ final class LinkActions {
 	 *
 	 * @param string $action unlink, update_final, recheck or not_broken.
 	 * @param int[]  $ids    Link ids.
-	 * @return array{message: string, skipped: array<int, string>, error: bool}
+	 * @return array{message: string, skipped: array<int, string>, error: bool, read_only: string[]}
 	 */
 	public static function run( string $action, array $ids ): array {
 		if ( 'recheck' === $action ) {
@@ -92,8 +92,9 @@ final class LinkActions {
 			return self::notice( sprintf( _n( 'Added %s link to the ignore list.', 'Added %s links to the ignore list.', $added, 'performant-broken-link-checker' ), number_format_i18n( $added ) ), array(), $added < count( $ids ) );
 		}
 		$result = array(
-			'changed' => array(),
-			'skipped' => array(),
+			'changed'   => array(),
+			'skipped'   => array(),
+			'read_only' => array(),
 		);
 		foreach ( $ids as $id ) {
 			try {
@@ -101,8 +102,9 @@ final class LinkActions {
 			} catch ( \InvalidArgumentException $e ) {
 				return self::notice( $e->getMessage(), array(), true );
 			}
-			$result['changed'] = array_merge( $result['changed'], $one['changed'] );
-			$result['skipped'] = $one['skipped'] + $result['skipped'];
+			$result['changed']   = array_merge( $result['changed'], $one['changed'] );
+			$result['skipped']   = $one['skipped'] + $result['skipped'];
+			$result['read_only'] = array_values( array_unique( array_merge( $result['read_only'], $one['read_only'] ) ) );
 		}
 		return self::edited_notice( $result );
 	}
@@ -254,7 +256,7 @@ final class LinkActions {
 	 * Recheck these links: due now, and the rechecks event moved to now. Nothing is fetched here.
 	 *
 	 * @param int[] $ids Link ids.
-	 * @return array{message: string, skipped: array<int, string>, error: bool}
+	 * @return array{message: string, skipped: array<int, string>, error: bool, read_only: string[]}
 	 */
 	private static function recheck( array $ids ): array {
 		$links = new Links();
@@ -269,15 +271,18 @@ final class LinkActions {
 	}
 
 	/**
-	 * The notice after posts were edited.
+	 * The notice after posts were edited. A link with no place we edit is refused: nothing was written.
 	 *
-	 * @param array{changed: int[], skipped: array<int, string>} $result What Editor returned.
-	 * @return array{message: string, skipped: array<int, string>, error: bool}
+	 * @param array{changed: int[], skipped: array<int, string>, read_only: string[]} $result What Editor returned.
+	 * @return array{message: string, skipped: array<int, string>, error: bool, read_only: string[]}
 	 */
 	private static function edited_notice( array $result ): array {
 		$count = count( array_unique( $result['changed'] ) );
+		if ( ! $count && ! $result['skipped'] && $result['read_only'] ) {
+			return self::notice( __( "This link is only in places this plugin doesn't edit; edit it there.", 'performant-broken-link-checker' ), array(), true, $result['read_only'] );
+		}
 		/* translators: %s: how many posts. */
-		return self::notice( sprintf( _n( 'Updated %s post. Each has a revision you can restore.', 'Updated %s posts. Each has a revision you can restore.', $count, 'performant-broken-link-checker' ), number_format_i18n( $count ) ), $result['skipped'] );
+		return self::notice( sprintf( _n( 'Updated %s post. Each has a revision you can restore.', 'Updated %s posts. Each has a revision you can restore.', $count, 'performant-broken-link-checker' ), number_format_i18n( $count ) ), $result['skipped'], false, $result['read_only'] );
 	}
 
 	/**
@@ -285,21 +290,23 @@ final class LinkActions {
 	 *
 	 * @param string             $message The message.
 	 * @param array<int, string> $skipped Post id => why it was not changed.
-	 * @param bool               $error   Whether it is an error.
-	 * @return array{message: string, skipped: array<int, string>, error: bool}
+	 * @param bool               $error     Whether it is an error.
+	 * @param string[]           $read_only Read-only places left as they are, each with where to edit it.
+	 * @return array{message: string, skipped: array<int, string>, error: bool, read_only: string[]}
 	 */
-	private static function notice( string $message, array $skipped = array(), bool $error = false ): array {
+	private static function notice( string $message, array $skipped = array(), bool $error = false, array $read_only = array() ): array {
 		return array(
-			'message' => $message,
-			'skipped' => $skipped,
-			'error'   => $error,
+			'message'   => $message,
+			'skipped'   => $skipped,
+			'error'     => $error,
+			'read_only' => $read_only,
 		);
 	}
 
 	/**
 	 * Keep the notice for the next page this user loads, then go back to the same tab, search and page.
 	 *
-	 * @param array{message: string, skipped: array<int, string>, error: bool} $notice The notice.
+	 * @param array{message: string, skipped: array<int, string>, error: bool, read_only: string[]} $notice The notice.
 	 */
 	private static function done( array $notice ): void {
 		LinkActionPages::store_notice( $notice );

@@ -20,7 +20,7 @@ final class Editor {
 	 *
 	 * @param int    $link_id The link's id.
 	 * @param string $new_url An http(s) URL or a root-relative path.
-	 * @return array{changed: int[], skipped: array<int, string>} Post ids changed; post id => why it was not.
+	 * @return array{changed: int[], skipped: array<int, string>, read_only: string[]} Post ids changed; post id => why it was not; the read-only places left as they are.
 	 * @throws \InvalidArgumentException When the link is unknown or the new URL is not a web address.
 	 */
 	public static function replace_url( int $link_id, string $new_url ): array {
@@ -33,10 +33,11 @@ final class Editor {
 	}
 
 	/**
-	 * Remove the link's `<a>` tags in every post that has it, keeping their text and inner markup.
+	 * Remove the link's `<a>` tags in every post that has it, keeping their text and inner markup; a matching
+	 * iframe, video or audio element goes whole, and a matching source tag alone.
 	 *
 	 * @param int $link_id The link's id.
-	 * @return array{changed: int[], skipped: array<int, string>} Post ids changed; post id => why it was not.
+	 * @return array{changed: int[], skipped: array<int, string>, read_only: string[]} Post ids changed; post id => why it was not; the read-only places left as they are.
 	 * @throws \InvalidArgumentException When the link is unknown.
 	 */
 	public static function unlink( int $link_id ): array {
@@ -51,7 +52,7 @@ final class Editor {
 	 * Replace a permanently redirected link with the URL it redirects to.
 	 *
 	 * @param int $link_id The link's id.
-	 * @return array{changed: int[], skipped: array<int, string>} Post ids changed; post id => why it was not.
+	 * @return array{changed: int[], skipped: array<int, string>, read_only: string[]} Post ids changed; post id => why it was not; the read-only places left as they are.
 	 * @throws \InvalidArgumentException When the link is unknown or has no permanent redirect.
 	 */
 	public static function update_to_final( int $link_id ): array {
@@ -67,14 +68,15 @@ final class Editor {
 	 *
 	 * @param array<string, mixed>                         $link    The link's row.
 	 * @param callable(string, string): (string|\WP_Error) $rewrite Content and permalink => new content, or why not.
-	 * @return array{changed: int[], skipped: array<int, string>}
+	 * @return array{changed: int[], skipped: array<int, string>, read_only: string[]}
 	 */
 	private static function edit_posts( array $link, callable $rewrite ): array {
 		$links  = new Links();
 		$places = $links->places_for( array( (int) $link['id'] ) )[ (int) $link['id'] ] ?? array();
 		$result = array(
-			'changed' => array(),
-			'skipped' => array(),
+			'changed'   => array(),
+			'skipped'   => array(),
+			'read_only' => self::read_only( $places ),
 		);
 		foreach ( self::post_ids( $places ) as $post_id ) {
 			$outcome = self::edit_post( $post_id, $rewrite );
@@ -111,7 +113,24 @@ final class Editor {
 	}
 
 	/**
-	 * The distinct post ids among a link's places; menu items are left out.
+	 * The labels of the places we only read (comment, field, widget, template part, embed block), once each.
+	 * Menu items are not listed: the Edit URL page points to Appearance → Menus for them.
+	 *
+	 * @param array<int, array<string, mixed>> $places From Links::places_for().
+	 * @return string[]
+	 */
+	private static function read_only( array $places ): array {
+		$labels = array();
+		foreach ( $places as $place ) {
+			if ( 'menu_item' !== $place['object_type'] && ! Places::is_editable( $place ) ) {
+				$labels[] = Places::label( $place );
+			}
+		}
+		return array_values( array_unique( $labels ) );
+	}
+
+	/**
+	 * The distinct post ids among a link's places we edit; menu items and embed blocks are left out.
 	 *
 	 * @param array<int, array<string, mixed>> $places From Links::places_for().
 	 * @return int[]
@@ -119,7 +138,7 @@ final class Editor {
 	private static function post_ids( array $places ): array {
 		$ids = array();
 		foreach ( $places as $place ) {
-			if ( 'post' === $place['object_type'] ) {
+			if ( Places::is_editable( $place ) ) {
 				$ids[ (int) $place['object_id'] ] = (int) $place['object_id'];
 			}
 		}
@@ -168,7 +187,7 @@ final class Editor {
 	}
 
 	/**
-	 * Set every matching `a href` and `img src` to the new URL.
+	 * Set every matching `a href`, `img src` and iframe, video, audio or source `src` to the new URL.
 	 *
 	 * @param string $html    The content.
 	 * @param string $base    The post's permalink.
@@ -181,8 +200,12 @@ final class Editor {
 		$matched   = false;
 		while ( $processor->next_tag() ) {
 			$attribute = array(
-				'A'   => 'href',
-				'IMG' => 'src',
+				'A'      => 'href',
+				'IMG'    => 'src',
+				'IFRAME' => 'src',
+				'VIDEO'  => 'src',
+				'AUDIO'  => 'src',
+				'SOURCE' => 'src',
 			)[ $processor->get_tag() ] ?? null;
 			if ( null !== $attribute && self::matches( $processor->get_attribute( $attribute ), $base, $url ) ) {
 				$processor->set_attribute( $attribute, $new_url );
@@ -194,7 +217,8 @@ final class Editor {
 
 	/**
 	 * Remove each matching `<a>` opening tag and the next `</a>` after it (anchors cannot nest), keeping
-	 * what is between. Images are left alone.
+	 * what is between. A matching iframe, video or audio goes from its opener to its closer, and a
+	 * matching source tag alone: there is no text to keep. Images are left alone.
 	 *
 	 * @param string $html The content.
 	 * @param string $base The post's permalink.
@@ -219,11 +243,22 @@ final class Editor {
 		$spans     = array();
 		$open      = false;
 		$images    = false;
+		$element   = null; // The matching iframe, video or audio being removed: its tag and start.
 		while ( $processor->next_tag( array( 'tag_closers' => 'visit' ) ) ) {
-			$tag = $processor->get_tag();
+			$tag    = $processor->get_tag();
+			$closer = $processor->is_tag_closer();
+			if ( null !== $element ) {
+				// Everything inside the element goes with it.
+				if ( $closer && $tag === $element[0] ) {
+					$span    = $processor->span();
+					$spans[] = array( $element[1], $span[0] + $span[1] - $element[1] );
+					$element = null;
+				}
+				continue;
+			}
 			if ( 'IMG' === $tag ) {
 				$images = $images || self::matches( $processor->get_attribute( 'src' ), $base, $url );
-			} elseif ( 'A' === $tag && $processor->is_tag_closer() ) {
+			} elseif ( 'A' === $tag && $closer ) {
 				if ( $open ) {
 					$spans[] = $processor->span();
 				}
@@ -232,6 +267,20 @@ final class Editor {
 				$open = self::matches( $processor->get_attribute( 'href' ), $base, $url );
 				if ( $open ) {
 					$spans[] = $processor->span();
+				}
+			} elseif ( ! $closer && in_array( $tag, array( 'IFRAME', 'VIDEO', 'AUDIO', 'SOURCE' ), true ) && self::matches( $processor->get_attribute( 'src' ), $base, $url ) ) {
+				if ( 'SOURCE' === $tag ) {
+					$spans[] = $processor->span();
+				} elseif ( 'IFRAME' === $tag ) {
+					// The processor reads an iframe's content as raw text and does not visit its closer.
+					$start = $processor->span()[0];
+					$close = stripos( $html, '</iframe', $start );
+					$end   = false === $close ? false : strpos( $html, '>', $close );
+					if ( false !== $end ) {
+						$spans[] = array( $start, $end + 1 - $start );
+					}
+				} else {
+					$element = array( $tag, $processor->span()[0] );
 				}
 			}
 		}

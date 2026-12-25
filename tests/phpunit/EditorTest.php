@@ -175,6 +175,69 @@ class EditorTest extends WP_UnitTestCase {
 		Editor::unlink( 999999 );
 	}
 
+	public function test_edit_url_changes_iframe_video_and_audio_source_with_a_revision() {
+		$content = "<!-- wp:html -->\n<iframe src=\"https://example.com/old\" title=\"T\"></iframe>\n<!-- /wp:html -->\n\n<!-- wp:video -->\n<figure class=\"wp-block-video\"><video controls src=\"https://example.com/old\"></video></figure>\n<!-- /wp:video -->\n\n<audio controls><source src=\"https://example.com/old\" type=\"audio/mpeg\"></audio>";
+		$post_id = self::factory()->post->create( array( 'post_content' => $content ) );
+
+		$result = Editor::replace_url( $this->link_id( self::OLD ), self::NEW );
+
+		$this->assertSame( array( $post_id ), $result['changed'] );
+		$after = get_post_field( 'post_content', $post_id );
+		$this->assertSame( str_replace( self::OLD, self::NEW, $content ), $after );
+		$this->assertSame( serialize_blocks( parse_blocks( $after ) ), $after );
+		$this->assertContains( $content, wp_list_pluck( wp_get_post_revisions( $post_id ), 'post_content' ) );
+	}
+
+	public function test_unlink_removes_whole_media_elements_and_keeps_the_text_around() {
+		$content = 'Before <iframe src="https://example.com/old"></iframe> mid <video controls src="https://example.com/old"><source src="https://example.com/a.mp4" type="video/mp4"><source src="https://example.com/old.webm">Fallback</video> after <img src="https://example.com/keep">.';
+		$post_id = self::factory()->post->create( array( 'post_content' => $content ) );
+
+		$result = Editor::unlink( $this->link_id( self::OLD ) );
+
+		$this->assertSame( array(), $result['skipped'] );
+		$this->assertSame( array( $post_id ), $result['changed'] );
+		$this->assertSame( 'Before  mid  after <img src="https://example.com/keep">.', get_post_field( 'post_content', $post_id ) );
+		$this->assertContains( $content, wp_list_pluck( wp_get_post_revisions( $post_id ), 'post_content' ) );
+	}
+
+	public function test_unlink_removes_a_matching_source_alone() {
+		$content = '<video controls src="https://example.com/keep"><source src="https://example.com/old">Text</video>';
+		$post_id = self::factory()->post->create( array( 'post_content' => $content ) );
+
+		Editor::unlink( $this->link_id( self::OLD ) );
+
+		$this->assertSame( '<video controls src="https://example.com/keep">Text</video>', get_post_field( 'post_content', $post_id ) );
+	}
+
+	public function test_unlink_still_refuses_an_image() {
+		$post_id = self::factory()->post->create( array( 'post_content' => '<img src="https://example.com/old">' ) );
+
+		$result = Editor::unlink( $this->link_id( self::OLD ) );
+
+		$this->assertSame( array(), $result['changed'] );
+		$this->assertSame( "Images can't be unlinked; edit the URL instead.", $result['skipped'][ $post_id ] );
+	}
+
+	public function test_a_link_only_in_an_embed_block_is_not_changed_and_is_named() {
+		$content = "<!-- wp:embed {\"url\":\"https://example.com/old\"} -->\n<figure class=\"wp-block-embed\"><div class=\"wp-block-embed__wrapper\">\nhttps://example.com/old\n</div></figure>\n<!-- /wp:embed -->";
+		$post_id = self::factory()->post->create(
+			array(
+				'post_title'   => 'Embedder',
+				'post_content' => $content,
+			)
+		);
+		$id      = $this->link_id( self::OLD );
+
+		foreach ( array( 'replace_url', 'unlink' ) as $method ) {
+			$result = 'unlink' === $method ? Editor::unlink( $id ) : Editor::replace_url( $id, self::NEW );
+			$this->assertSame( array(), $result['changed'] );
+			$this->assertSame( array(), $result['skipped'] );
+			$this->assertSame( array( 'Embedder, embed block (edit it in the editor)' ), $result['read_only'] );
+		}
+		$this->assertSame( $content, get_post_field( 'post_content', $post_id ) );
+		$this->assertCount( 0, wp_get_post_revisions( $post_id ) );
+	}
+
 	public function test_a_menu_item_place_is_never_changed() {
 		$menu_id = wp_create_nav_menu( 'Main' );
 		$item    = wp_update_nav_menu_item(
