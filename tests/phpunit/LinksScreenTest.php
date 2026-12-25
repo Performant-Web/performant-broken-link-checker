@@ -206,6 +206,12 @@ class LinksScreenTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( 'target="_blank" rel="noopener noreferrer"', $html );
 	}
 
+	public function test_a_long_url_may_break_anywhere_so_it_cannot_widen_a_phone_screen() {
+		$this->link( 'https://example.com/' . str_repeat( 'a', 200 ), 'broken' );
+
+		$this->assertMatchesRegularExpression( '/<a href="https:\/\/example\.com\/a+"[^>]*style="[^"]*overflow-wrap:\s*anywhere/', $this->render() );
+	}
+
 	public function test_each_empty_state() {
 		$this->assertStringContainsString( 'No scan has run yet.', $this->render() );
 

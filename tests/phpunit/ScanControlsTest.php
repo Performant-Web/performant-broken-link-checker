@@ -192,6 +192,11 @@ class ScanControlsTest extends WP_UnitTestCase {
 		$this->assertMatchesRegularExpression( '/<input[^>]*id="perflinks-email-to"[^>]*style="[^"]*max-width:\s*100%/', $this->controls() );
 	}
 
+	public function test_the_settings_form_is_capped_to_its_row_so_the_field_cannot_stretch_it() {
+		// The form is a flex item; without its own cap it sizes to the 25em field and widens the page.
+		$this->assertMatchesRegularExpression( '/<form[^>]*action="[^"]*admin-post\.php"[^>]*style="[^"]*max-width:\s*100%/', $this->controls() );
+	}
+
 	public function test_keep_data_renders_after_the_address_unticked_by_default() {
 		$html = $this->controls();
 
