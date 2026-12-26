@@ -7,6 +7,7 @@
 
 namespace Performant\BrokenLinkChecker\Sources;
 
+use Performant\BrokenLinkChecker\ExcludedCategories;
 use Performant\BrokenLinkChecker\Lifecycle;
 use Performant\BrokenLinkChecker\Places;
 
@@ -37,11 +38,12 @@ final class Comments {
 		$types = Places::post_types();
 		$rows  = array();
 		if ( $types ) {
-			$in   = implode( ', ', array_fill( 0, count( $types ), '%s' ) );
-			$sql  = "SELECT c.comment_ID, c.comment_content, c.comment_post_ID FROM %i c JOIN %i po ON po.ID = c.comment_post_ID
-				WHERE c.comment_ID > %d AND c.comment_approved = '1' AND c.comment_type IN ('comment', '') AND po.post_status = 'publish' AND po.post_type IN ({$in})
+			[ $not, $not_args ] = ExcludedCategories::not_in_sql( 'po' );
+			$in                 = implode( ', ', array_fill( 0, count( $types ), '%s' ) );
+			$sql                = "SELECT c.comment_ID, c.comment_content, c.comment_post_ID FROM %i c JOIN %i po ON po.ID = c.comment_post_ID
+				WHERE c.comment_ID > %d AND c.comment_approved = '1' AND c.comment_type IN ('comment', '') AND po.post_status = 'publish' AND po.post_type IN ({$in}){$not}
 				ORDER BY c.comment_ID ASC LIMIT %d";
-			$rows = (array) $wpdb->get_results( $wpdb->prepare( $sql, ...array_merge( array( $wpdb->comments, $wpdb->posts, (int) $after ), $types, array( $limit ) ) ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $sql is fixed text and placeholders built above.
+			$rows               = (array) $wpdb->get_results( $wpdb->prepare( $sql, ...array_merge( array( $wpdb->comments, $wpdb->posts, (int) $after ), $types, $not_args, array( $limit ) ) ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $sql is fixed text and placeholders built above.
 		}
 		$objects = array();
 		foreach ( $rows as $row ) {
@@ -67,12 +69,13 @@ final class Comments {
 	 */
 	public static function prune( array $seen ): void { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter -- Part of the source contract.
 		global $wpdb;
-		$types = Places::post_types();
-		$in    = implode( ', ', array_fill( 0, max( 1, count( $types ) ), '%s' ) );
-		$sql   = "DELETE p FROM %i p WHERE p.object_type = 'comment' AND NOT EXISTS (
+		$types              = Places::post_types();
+		$in                 = implode( ', ', array_fill( 0, max( 1, count( $types ) ), '%s' ) );
+		[ $not, $not_args ] = ExcludedCategories::not_in_sql( 'po' );
+		$sql                = "DELETE p FROM %i p WHERE p.object_type = 'comment' AND NOT EXISTS (
 			SELECT 1 FROM %i c JOIN %i po ON po.ID = c.comment_post_ID
-			WHERE c.comment_ID = p.object_id AND c.comment_approved = '1' AND c.comment_type IN ('comment', '') AND po.post_status = 'publish' AND po.post_type IN ({$in}) )";
-		$args  = array_merge( array( Lifecycle::places_table(), $wpdb->comments, $wpdb->posts ), $types ? $types : array( '' ) );
+			WHERE c.comment_ID = p.object_id AND c.comment_approved = '1' AND c.comment_type IN ('comment', '') AND po.post_status = 'publish' AND po.post_type IN ({$in}){$not} )";
+		$args               = array_merge( array( Lifecycle::places_table(), $wpdb->comments, $wpdb->posts ), $types ? $types : array( '' ), $not_args );
 		self::quietly( fn() => $wpdb->query( $wpdb->prepare( $sql, ...$args ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $sql is fixed text and placeholders built above.
 	}
 

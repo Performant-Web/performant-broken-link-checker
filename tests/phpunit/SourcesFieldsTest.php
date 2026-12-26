@@ -12,6 +12,8 @@ use Performant\BrokenLinkChecker\Links;
 use Performant\BrokenLinkChecker\Scanner;
 use Performant\BrokenLinkChecker\Sources;
 use Performant\BrokenLinkChecker\Sources\Fields;
+use Performant\BrokenLinkChecker\ExcludedCategories;
+use Performant\BrokenLinkChecker\Settings;
 use WP_UnitTestCase;
 
 // phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- Test inspection of our own tables.
@@ -179,5 +181,25 @@ class SourcesFieldsTest extends WP_UnitTestCase {
 
 		$row = ( new Links() )->get( (int) $link['id'] );
 		$this->assertSame( 'failed_once', $row['status'], (string) $row['reason'] );
+	}
+
+	public function test_a_field_on_a_post_in_a_ticked_or_child_category_is_not_read_and_its_place_is_pruned() {
+		$parent = self::factory()->category->create();
+		$child  = self::factory()->category->create( array( 'parent' => $parent ) );
+		$this->post_with_field( 'site', 'https://93.184.215.14/kept' );
+		$post = self::factory()->post->create();
+		wp_set_object_terms( $post, array( $child ), 'category' );
+		add_post_meta( $post, 'site', 'https://93.184.215.14/skipped' );
+		$this->scan();
+		$this->assertCount( 2, $this->places() );
+
+		Settings::update( array( 'excluded_categories' => array( $parent ) ) );
+		$this->scan();
+		$places = $this->places();
+		delete_option( Settings::OPTION );
+		ExcludedCategories::reset();
+
+		$this->assertCount( 1, $places );
+		$this->assertSame( 'https://93.184.215.14/kept', $places[0]['url'] );
 	}
 }

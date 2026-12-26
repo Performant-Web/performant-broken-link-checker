@@ -7,6 +7,7 @@
 
 namespace Performant\BrokenLinkChecker\Sources;
 
+use Performant\BrokenLinkChecker\ExcludedCategories;
 use Performant\BrokenLinkChecker\Lifecycle;
 use Performant\BrokenLinkChecker\Places;
 
@@ -34,11 +35,12 @@ final class Fields {
 		$rows  = array();
 		if ( $types ) {
 			[ $rule, $rule_args ] = self::key_rule( self::keys() );
+			[ $not, $not_args ]   = ExcludedCategories::not_in_sql( 'po' );
 			$in                   = implode( ', ', array_fill( 0, count( $types ), '%s' ) );
 			$sql                  = "SELECT m.meta_id, m.post_id, m.meta_key, m.meta_value FROM %i m JOIN %i po ON po.ID = m.post_id
-				WHERE m.meta_id > %d AND po.post_status = 'publish' AND po.post_type IN ({$in}) AND {$rule}
+				WHERE m.meta_id > %d AND po.post_status = 'publish' AND po.post_type IN ({$in}){$not} AND {$rule}
 				ORDER BY m.meta_id ASC LIMIT %d";
-			$args                 = array_merge( array( $wpdb->postmeta, $wpdb->posts, (int) $after ), $types, $rule_args, array( $limit ) );
+			$args                 = array_merge( array( $wpdb->postmeta, $wpdb->posts, (int) $after ), $types, $not_args, $rule_args, array( $limit ) );
 			$rows                 = (array) $wpdb->get_results( $wpdb->prepare( $sql, ...$args ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $sql is fixed text and placeholders built above.
 		}
 		$objects = array();
@@ -69,11 +71,12 @@ final class Fields {
 		global $wpdb;
 		$types                = Places::post_types();
 		[ $rule, $rule_args ] = self::key_rule( self::keys() );
+		[ $not, $not_args ]   = ExcludedCategories::not_in_sql( 'po' );
 		$in                   = implode( ', ', array_fill( 0, max( 1, count( $types ) ), '%s' ) );
 		$sql                  = "DELETE p FROM %i p WHERE p.object_type = 'postmeta' AND NOT EXISTS (
 			SELECT 1 FROM %i m JOIN %i po ON po.ID = m.post_id
-			WHERE m.meta_id = p.object_id AND po.post_status = 'publish' AND po.post_type IN ({$in}) AND {$rule} )";
-		$args                 = array_merge( array( Lifecycle::places_table(), $wpdb->postmeta, $wpdb->posts ), $types ? $types : array( '' ), $rule_args );
+			WHERE m.meta_id = p.object_id AND po.post_status = 'publish' AND po.post_type IN ({$in}){$not} AND {$rule} )";
+		$args                 = array_merge( array( Lifecycle::places_table(), $wpdb->postmeta, $wpdb->posts ), $types ? $types : array( '' ), $not_args, $rule_args );
 		self::quietly( fn() => $wpdb->query( $wpdb->prepare( $sql, ...$args ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $sql is fixed text and placeholders built above.
 	}
 
