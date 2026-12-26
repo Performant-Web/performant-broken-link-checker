@@ -7,6 +7,7 @@
 
 namespace Performant\BrokenLinkChecker\Admin;
 
+use Performant\BrokenLinkChecker\ExcludedCategories;
 use Performant\BrokenLinkChecker\Scanner;
 use Performant\BrokenLinkChecker\Settings;
 use Performant\BrokenLinkChecker\WeeklyScan;
@@ -25,6 +26,7 @@ final class ScanControls {
 	public const CANCEL         = 'perflinks_scan_cancel';
 	public const SAVE           = 'perflinks_settings_save';
 	public const SETTINGS_NONCE = 'perflinks_settings';
+	public const MAX_CATEGORIES = 100;
 	public const SCRIPT         = 'perflinks-scan-progress';
 	public const NAMESPACE      = 'performant-links/v1';
 	public const HOOK_SUFFIX    = 'tools_page_' . LinksScreen::SLUG;
@@ -73,16 +75,22 @@ final class ScanControls {
 			wp_safe_redirect( add_query_arg( $args, LinksScreen::url() ) );
 			exit;
 		}
+		$ids = isset( $_POST['post_category'] ) ? array_values( array_unique( array_filter( array_map( 'intval', (array) wp_unslash( $_POST['post_category'] ) ), fn( $id ) => $id > 0 ) ) ) : array();
+		if ( count( $ids ) > self::MAX_CATEGORIES ) {
+			self::back( 'too_many_categories' );
+		}
+		$before = ExcludedCategories::ids();
 		Settings::update(
 			array(
-				'weekly'    => ! empty( $_POST['perflinks_weekly'] ),
-				'email'     => ! empty( $_POST['perflinks_email'] ),
-				'email_to'  => $to,
-				'keep_data' => ! empty( $_POST['perflinks_keep_data'] ),
+				'weekly'              => ! empty( $_POST['perflinks_weekly'] ),
+				'email'               => ! empty( $_POST['perflinks_email'] ),
+				'email_to'            => $to,
+				'keep_data'           => ! empty( $_POST['perflinks_keep_data'] ),
+				'excluded_categories' => $ids,
 			)
 		);
 		// phpcs:enable WordPress.Security.NonceVerification.Missing
-		self::back( 'saved' );
+		self::back( array() !== array_diff( ExcludedCategories::ids(), $before ) ? 'saved_skipped' : 'saved' );
 	}
 
 	/**
@@ -161,7 +169,40 @@ final class ScanControls {
 			esc_attr( '' !== $typed ? $typed : Settings::email_to() )
 		);
 		self::checkbox( 'perflinks_keep_data', __( 'Keep data when the plugin is deleted', 'performant-broken-link-checker' ), Settings::keep_data() );
+		self::category_list();
 		printf( '<button type="submit" class="button button-secondary">%s</button></form>', esc_html__( 'Save', 'performant-broken-link-checker' ) );
+	}
+
+	/**
+	 * F13: core's category checklist (children indented) in a box that scrolls, with what unticking does.
+	 */
+	private static function category_list(): void {
+		require_once ABSPATH . 'wp-admin/includes/template.php';
+		echo '<fieldset style="flex-basis:100%;margin:0;"><legend><strong>' . esc_html__( 'Skip posts in these categories', 'performant-broken-link-checker' ) . '</strong></legend>';
+		if ( ! ExcludedCategories::ids() ) {
+			echo '<p class="description">' . esc_html__( 'No categories are skipped.', 'performant-broken-link-checker' ) . '</p>';
+		}
+		$any = get_terms(
+			array(
+				'taxonomy'   => 'category',
+				'hide_empty' => false,
+				'fields'     => 'ids',
+				'number'     => 1,
+			)
+		);
+		if ( array() !== $any ) {
+			echo '<ul class="categorychecklist" style="max-height:200px;overflow:auto;margin:4px 0;padding:4px 8px;border:1px solid #c3c4c7;background:#fff;">';
+			wp_terms_checklist(
+				0,
+				array(
+					'taxonomy'      => 'category',
+					'selected_cats' => ExcludedCategories::ids(),
+					'checked_ontop' => false,
+				)
+			);
+			echo '</ul><p class="description">' . esc_html__( 'Unticked categories come back at the next scan.', 'performant-broken-link-checker' ) . '</p>';
+		}
+		echo '</fieldset>';
 	}
 
 	/**
@@ -240,17 +281,20 @@ final class ScanControls {
 	 */
 	private static function notices( string $last_error ): void {
 		$messages = array(
-			'started'       => __( 'Scan started.', 'performant-broken-link-checker' ),
-			'running'       => __( 'A scan is already running.', 'performant-broken-link-checker' ),
-			'cancelled'     => __( 'Scan cancelled.', 'performant-broken-link-checker' ),
-			'saved'         => __( 'Settings saved.', 'performant-broken-link-checker' ),
-			'invalid_email' => __( 'Enter a valid email address.', 'performant-broken-link-checker' ),
+			'started'             => __( 'Scan started.', 'performant-broken-link-checker' ),
+			'running'             => __( 'A scan is already running.', 'performant-broken-link-checker' ),
+			'cancelled'           => __( 'Scan cancelled.', 'performant-broken-link-checker' ),
+			'saved'               => __( 'Settings saved.', 'performant-broken-link-checker' ),
+			'saved_skipped'       => __( 'Settings saved. Links in the skipped categories are being removed from the results.', 'performant-broken-link-checker' ),
+			'too_many_categories' => __( 'You can skip at most 100 categories. Nothing was saved.', 'performant-broken-link-checker' ),
+			'invalid_email'       => __( 'Enter a valid email address.', 'performant-broken-link-checker' ),
 		);
 		$notice   = isset( $_GET['perflinks_notice'] ) ? sanitize_key( wp_unslash( $_GET['perflinks_notice'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only picks which fixed message to show.
 		if ( isset( $messages[ $notice ] ) ) {
 			$type = array(
-				'running'       => 'warning',
-				'invalid_email' => 'error',
+				'running'             => 'warning',
+				'invalid_email'       => 'error',
+				'too_many_categories' => 'error',
 			);
 			printf( '<div class="notice notice-%1$s is-dismissible"><p>%2$s</p></div>', esc_attr( $type[ $notice ] ?? 'success' ), esc_html( $messages[ $notice ] ) );
 		}

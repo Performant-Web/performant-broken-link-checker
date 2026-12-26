@@ -214,6 +214,56 @@ class ScanControlsTest extends WP_UnitTestCase {
 		$this->assertFalse( Settings::keep_data() );
 	}
 
+	public function test_the_screen_lists_categories_with_ticked_ones_checked_or_says_none_are_skipped() {
+		$a = self::factory()->category->create( array( 'name' => 'Alpha' ) );
+		$b = self::factory()->category->create( array( 'name' => 'Beta' ) );
+		$this->assertStringContainsString( 'No categories are skipped.', $this->controls() );
+		$this->assertStringContainsString( 'Unticked categories come back at the next scan.', $this->controls() );
+
+		Settings::update( array( 'excluded_categories' => array( $b ) ) );
+		$html = $this->controls();
+		$this->assertStringNotContainsString( 'No categories are skipped.', $html );
+		$this->assertMatchesRegularExpression( '/value="' . $b . '"[^>]*checked/', $html );
+		$this->assertDoesNotMatchRegularExpression( '/value="' . $a . '"[^>]*checked/', $html );
+	}
+
+	public function test_saving_two_ticked_categories_stores_them_and_keeps_the_other_settings() {
+		$a = self::factory()->category->create();
+		$b = self::factory()->category->create();
+		Settings::update( array( 'weekly' => true ) );
+		$_POST = array(
+			'perflinks_weekly'    => '1',
+			'perflinks_email'     => '1',
+			'perflinks_email_to'  => 'me@example.org',
+			'perflinks_keep_data' => '1',
+			'post_category'       => array( (string) $a, (string) $b ),
+		);
+		$this->assertStringContainsString( 'perflinks_notice=saved_skipped', $this->post( 'handle_settings', wp_create_nonce( ScanControls::SETTINGS_NONCE ) ) );
+		$this->assertSame( array( $a, $b ), get_option( Settings::OPTION )['excluded_categories'] );
+		$this->assertTrue( Settings::get( 'weekly' ) );
+		$this->assertTrue( Settings::get( 'email' ) );
+		$this->assertSame( 'me@example.org', Settings::email_to() );
+		$this->assertTrue( Settings::keep_data() );
+	}
+
+	public function test_more_than_100_ticked_categories_store_nothing() {
+		$_POST = array(
+			'perflinks_weekly' => '1',
+			'post_category'    => range( 1, 101 ),
+		);
+		$this->assertStringContainsString( 'perflinks_notice=too_many_categories', $this->post( 'handle_settings', wp_create_nonce( ScanControls::SETTINGS_NONCE ) ) );
+		$this->assertFalse( get_option( Settings::OPTION ) );
+	}
+
+	public function test_saving_categories_without_the_nonce_or_the_capability_stores_nothing() {
+		$a     = self::factory()->category->create();
+		$_POST = array( 'post_category' => array( (string) $a ) );
+		$this->assertSame( 403, $this->post( 'handle_settings', 'bad-nonce' ) );
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'editor' ) ) );
+		$this->assertSame( 403, $this->post( 'handle_settings', wp_create_nonce( ScanControls::SETTINGS_NONCE ) ) );
+		$this->assertSame( array(), Settings::excluded_categories() );
+	}
+
 	/**
 	 * Call a form handler as a POST with this nonce.
 	 *
