@@ -256,8 +256,8 @@ class ScannerTest extends WP_UnitTestCase {
 			'total' => 0,
 		);
 
-		// One batch a source: menus, then comments, then checking.
-		for ( $i = 0; $i < 3 && 'checking' !== $state['phase']; $i++ ) {
+		// One batch a source: menus, comments, widgets, template parts, then checking.
+		for ( $i = 0; $i < 6 && 'checking' !== $state['phase']; $i++ ) {
 			$result = Scanner::run_batch( $state, microtime( true ) + 20 );
 			$state  = $result['state'];
 		}
