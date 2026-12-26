@@ -93,6 +93,10 @@ final class Places {
 			return;
 		}
 		$places = array();
+		if ( Settings::excluded_categories() && ExcludedCategories::is_excluded( (int) $post_id ) ) {
+			( new Links() )->replace_object( 'post', (int) $post_id, array() );
+			return;
+		}
 		if ( 'publish' === $post->post_status ) {
 			$base    = (string) get_permalink( $post );
 			$content = (string) $post->post_content;

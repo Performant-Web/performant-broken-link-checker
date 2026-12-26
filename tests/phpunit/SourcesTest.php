@@ -9,6 +9,7 @@ namespace Performant\BrokenLinkChecker\Tests;
 
 use Performant\BrokenLinkChecker\Lifecycle;
 use Performant\BrokenLinkChecker\Links;
+use Performant\BrokenLinkChecker\Settings;
 use Performant\BrokenLinkChecker\Sources;
 use WP_UnitTestCase;
 
@@ -99,5 +100,26 @@ class SourcesTest extends WP_UnitTestCase {
 
 		$this->assertTrue( $step['done'] );
 		$this->assertSame( array(), ( new Links() )->count_places_by_type() );
+	}
+
+	public function test_the_posts_pass_leaves_out_posts_in_a_ticked_category_in_id_order() {
+		$cat = self::factory()->category->create();
+		$one = self::factory()->post->create( array( 'post_content' => '<a href="https://93.184.215.14/1">1</a>' ) );
+		$two = self::factory()->post->create( array( 'post_content' => '<a href="https://93.184.215.14/2">2</a>' ) );
+		self::factory()->post->create(
+			array(
+				'post_content'  => '<a href="https://93.184.215.14/3">3</a>',
+				'post_category' => array( $cat ),
+			)
+		);
+		$ids = new \ReflectionMethod( Sources::class, 'post_ids' );
+		$ids->setAccessible( true );
+
+		$this->assertSame( array( $one, $two, $two + 1 ), $ids->invoke( null, 0 ), 'None ticked: all three, in ID order.' );
+
+		Settings::update( array( 'excluded_categories' => array( $cat ) ) );
+		$this->assertSame( array( $one, $two ), $ids->invoke( null, 0 ) );
+		$this->assertSame( array( $two ), $ids->invoke( null, $one ) );
+		delete_option( Settings::OPTION );
 	}
 }

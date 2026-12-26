@@ -219,9 +219,17 @@ final class Sources {
 		if ( ! $types ) {
 			return array();
 		}
-		$in  = implode( ', ', array_fill( 0, count( $types ), '%s' ) );
-		$sql = "SELECT ID FROM %i WHERE post_status = 'publish' AND post_type IN ({$in}) AND ID > %d ORDER BY ID ASC LIMIT %d";
-		return array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( $sql, $wpdb->posts, ...array_merge( $types, array( $after, self::POSTS_PER_BATCH ) ) ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $sql is fixed text and placeholders built above.
+		$in   = implode( ', ', array_fill( 0, count( $types ), '%s' ) );
+		$skip = ExcludedCategories::expanded();
+		$not  = '';
+		$args = array_merge( array( $wpdb->posts ), $types, array( $after ) );
+		if ( $skip ) {
+			$not  = " AND NOT EXISTS ( SELECT 1 FROM %i tr JOIN %i tt ON tt.term_taxonomy_id = tr.term_taxonomy_id WHERE tr.object_id = %i.ID AND tt.taxonomy = 'category' AND tt.term_id IN (" . implode( ', ', array_fill( 0, count( $skip ), '%d' ) ) . ') )';
+			$args = array_merge( $args, array( $wpdb->term_relationships, $wpdb->term_taxonomy, $wpdb->posts ), $skip );
+		}
+		$args[] = self::POSTS_PER_BATCH;
+		$sql    = "SELECT ID FROM %i WHERE post_status = 'publish' AND post_type IN ({$in}) AND ID > %d{$not} ORDER BY ID ASC LIMIT %d";
+		return array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( $sql, ...$args ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $sql is fixed text and placeholders built above.
 	}
 
 	/**
