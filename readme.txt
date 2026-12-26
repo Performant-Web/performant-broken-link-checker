@@ -11,9 +11,10 @@ Finds the links that are really broken. No false alarms, no database strain, no 
 
 == Description ==
 
-Performant Broken Link Checker finds the links in your published posts and custom menus, checks them in the background, and tells you which ones are really broken. It never calls a link broken after one failed check, or because the other site refused a robot.
+Performant Broken Link Checker finds the links in your published posts, custom menus, approved comments, custom fields, widgets, template parts and embedded frames, videos and audio, checks them in the background, and tells you which ones are really broken. It never calls a link broken after one failed check, or because the other site refused a robot.
 
-* **Find links:** every published post and custom menu link, and again when a post is saved, with no request to another site.
+* **Find links:** every published post and custom menu link, and again when a post is saved, with no request to another site. Also the links in approved comments, in custom fields, in text, custom HTML and block widgets, in block-theme template parts, and in embedded frames, videos and audio.
+* **Found in:** a filter on the screen (and in WP-CLI) shows links in posts and pages, comments, custom fields, widgets or template parts.
 * **Scan now:** start a scan from Tools → Broken Links. It shows its progress and can be cancelled.
 * **Three failures before Broken:** a failed link is checked again after 1 hour and 24 hours. It is Broken only after three failures over at least 24 hours.
 * **Could not verify:** when the other site refused a robot, or a check could not finish, the link is shown as "Could not verify", never as broken.
@@ -48,6 +49,10 @@ This plugin contacts the sites your content links to, to check that the links wo
 
 The other site answered with 401, 403, 429 or 999, showed a challenge page, or the check ended in a TLS error or a timeout. That usually means the site refused a robot, not that the link is broken. These links are never counted as broken.
 
+= Why can't I edit a link in a comment or a widget? =
+
+These places have no revision to undo a change, so the plugin finds and shows the links in them but never edits them. Recheck and Not broken still work on them. The row says where to edit the link (the comment, the widget or the template part).
+
 = Why isn't a failed link Broken yet? =
 
 One failure proves little. A link is Broken only after three failures over at least 24 hours: the scan, then rechecks at 1 hour and 24 hours.
@@ -64,6 +69,9 @@ Paste your diagnostics: Tools → Broken Links → Copy diagnostics, or Site Hea
 
 = 0.1.0 =
 * In development.
+* Links in approved comments and in custom fields are found and checked, shown read-only with the place "Comment on…" or the field's key. A deleted comment's links are removed at once.
+* Links in text, custom HTML and block widgets, and in block-theme template parts, are found and checked, shown read-only.
+* Links in embedded frames, videos, audio and embed blocks are found and checked like any link. A removed video on a host that still answers 200 is not detected.
 * Edit URL and Unlink now work on embedded frames, videos and audio (Unlink removes the player itself). Links in comments, custom fields, widgets, template parts and embed blocks are never changed; the notice says where to edit them, and a link only there is refused.
 * Unlink removes only the player that has the link, even when one video or audio sits inside another. A post with a frame, video or audio that is never closed is left unchanged and listed as not changed, so the rest of the post is never removed.
 * A "Found in" filter on Tools → Broken Links (posts and pages, comments, custom fields, widgets, template parts) and `wp performant-links list --found-in=<kind>`.
