@@ -64,9 +64,30 @@ if ( ! function_exists( 'perflinks_seed_large_fixture' ) ) {
 				$rows = array();
 			}
 		}
-		$count = count( $post_ids );
+		$count       = count( $post_ids );
+		// One real comment and one custom field on each post, so a place's label can join its parent post.
+		$comment_ids = array();
+		$meta_ids    = array();
+		foreach ( $post_ids as $post_id ) {
+			$comment_ids[] = (int) wp_insert_comment(
+				array(
+					'comment_post_ID' => $post_id,
+					'comment_content' => 'Large fixture comment',
+					'comment_author'  => 'Fixture',
+				)
+			);
+			$meta_ids[]    = (int) add_post_meta( $post_id, 'perflinks_fixture', 'https://example.com/field', false );
+		}
 		for ( $i = 1; $i <= $places; $i++ ) {
-			$rows[] = $wpdb->prepare( '(%d, %d, %s, %d, %s, %s)', $i, ( $i % $links ) + 1, 'post', $post_ids[ $i % $count ], 'post_content', "Link {$i}" );
+			$link_id = ( $i % $links ) + 1;
+			if ( $link_id <= 5000 ) {
+				// Links 1-5000 sit in comments, 5001-10000 in custom fields (SPEC §12.6); the rest in post content.
+				$rows[] = $wpdb->prepare( '(%d, %d, %s, %d, %s, %s)', $i, $link_id, 'comment', $comment_ids[ $i % $count ], 'comment_content', "Link {$i}" );
+			} elseif ( $link_id <= 10000 ) {
+				$rows[] = $wpdb->prepare( '(%d, %d, %s, %d, %s, %s)', $i, $link_id, 'postmeta', $meta_ids[ $i % $count ], 'perflinks_fixture', "Link {$i}" );
+			} else {
+				$rows[] = $wpdb->prepare( '(%d, %d, %s, %d, %s, %s)', $i, $link_id, 'post', $post_ids[ $i % $count ], 'post_content', "Link {$i}" );
+			}
 			if ( 0 === $i % 1000 || $i === $places ) {
 				perflinks_large_insert( $place_table, '(id, link_id, object_type, object_id, field, link_text)', $rows );
 				$rows = array();
