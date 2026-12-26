@@ -217,8 +217,10 @@ final class Editor {
 
 	/**
 	 * Remove each matching `<a>` opening tag and the next `</a>` after it (anchors cannot nest), keeping
-	 * what is between. A matching iframe, video or audio goes from its opener to its closer, and a
-	 * matching source tag alone: there is no text to keep. Images are left alone.
+	 * what is between. A matching iframe, video or audio goes whole and a matching source tag alone: there
+	 * is no text to keep. Images are left alone. A post the processor can't read to its end (an iframe
+	 * with no closer) or with a matching video or audio that has no closer is not changed at all, so a
+	 * malformed tag never removes the rest of the post.
 	 *
 	 * @param string $html The content.
 	 * @param string $base The post's permalink.
@@ -226,68 +228,105 @@ final class Editor {
 	 * @return string|\WP_Error
 	 */
 	private static function remove_anchors( string $html, string $base, string $url ) {
-		// The tag processor keeps each tag's byte offset in its bookmarks, which only a subclass can read.
-		$processor = new class( $html ) extends \WP_HTML_Tag_Processor {
-			/**
-			 * The current tag's byte offset and length.
-			 *
-			 * @return array{0: int, 1: int}
-			 */
-			public function span(): array {
-				$this->set_bookmark( 'perflinks' );
-				$span = $this->bookmarks['perflinks'];
-				$this->release_bookmark( 'perflinks' );
-				return array( $span->start, $span->length );
-			}
-		};
+		$processor = new \WP_HTML_Tag_Processor( $html );
 		$spans     = array();
 		$open      = false;
 		$images    = false;
-		$element   = null; // The matching iframe, video or audio being removed: its tag and start.
 		while ( $processor->next_tag( array( 'tag_closers' => 'visit' ) ) ) {
-			$tag    = $processor->get_tag();
-			$closer = $processor->is_tag_closer();
-			if ( null !== $element ) {
-				// Everything inside the element goes with it.
-				if ( $closer && $tag === $element[0] ) {
-					$span    = $processor->span();
-					$spans[] = array( $element[1], $span[0] + $span[1] - $element[1] );
-					$element = null;
+			$tag = $processor->get_tag();
+			if ( 'A' === $tag ) {
+				$closer = $processor->is_tag_closer();
+				$hit    = $closer ? $open : self::matches( $processor->get_attribute( 'href' ), $base, $url );
+				if ( $hit ) {
+					$spans[] = self::span( $processor );
 				}
-				continue;
-			}
-			if ( 'IMG' === $tag ) {
+				$open = ! $closer && $hit;
+			} elseif ( 'IMG' === $tag ) {
 				$images = $images || self::matches( $processor->get_attribute( 'src' ), $base, $url );
-			} elseif ( 'A' === $tag && $closer ) {
-				if ( $open ) {
-					$spans[] = $processor->span();
+			} elseif ( self::is_matching_media( $processor, $base, $url ) ) {
+				$span = self::media_span( $processor );
+				if ( null === $span ) {
+					return self::unclosed();
 				}
-				$open = false;
-			} elseif ( 'A' === $tag ) {
-				$open = self::matches( $processor->get_attribute( 'href' ), $base, $url );
-				if ( $open ) {
-					$spans[] = $processor->span();
-				}
-			} elseif ( ! $closer && in_array( $tag, array( 'IFRAME', 'VIDEO', 'AUDIO', 'SOURCE' ), true ) && self::matches( $processor->get_attribute( 'src' ), $base, $url ) ) {
-				if ( 'SOURCE' === $tag ) {
-					$spans[] = $processor->span();
-				} elseif ( 'IFRAME' === $tag ) {
-					// The processor reads an iframe's content as raw text and does not visit its closer.
-					$start = $processor->span()[0];
-					$close = stripos( $html, '</iframe', $start );
-					$end   = false === $close ? false : strpos( $html, '>', $close );
-					if ( false !== $end ) {
-						$spans[] = array( $start, $end + 1 - $start );
-					}
-				} else {
-					$element = array( $tag, $processor->span()[0] );
-				}
+				$spans[] = $span;
 			}
+		}
+		if ( $processor->paused_at_incomplete_token() ) {
+			return self::unclosed();
 		}
 		if ( ! $spans ) {
 			$reason = $images ? __( "Images can't be unlinked; edit the URL instead.", 'performant-broken-link-checker' ) : self::gone();
 			return new \WP_Error( 'perflinks_not_unlinked', $reason );
 		}
+		return self::cut( $html, $spans );
+	}
+
+	/**
+	 * Whether the current tag is an iframe, video, audio or source opener with the stored URL as its `src`.
+	 *
+	 * @param \WP_HTML_Tag_Processor $processor At a tag.
+	 * @param string                 $base      The post's permalink.
+	 * @param string                 $url       The stored URL.
+	 */
+	private static function is_matching_media( \WP_HTML_Tag_Processor $processor, string $base, string $url ): bool {
+		return ! $processor->is_tag_closer()
+			&& in_array( $processor->get_tag(), array( 'IFRAME', 'VIDEO', 'AUDIO', 'SOURCE' ), true )
+			&& self::matches( $processor->get_attribute( 'src' ), $base, $url );
+	}
+
+	/**
+	 * The bytes a matching media tag takes. A source tag stands alone. An iframe is already one token from
+	 * its opener to its closer: the processor reads its content as raw text and finds the closer as HTML
+	 * does, in any case and with space before `>` (WP_HTML_Tag_Processor::skip_rawtext()). A video or
+	 * audio runs to its own closer, counted by depth past any nested element of the same name.
+	 *
+	 * @param \WP_HTML_Tag_Processor $processor At the matching opener; moved past its closer.
+	 * @return array{0: int, 1: int}|null Offset and length, or null when a video or audio has no closer.
+	 */
+	private static function media_span( \WP_HTML_Tag_Processor $processor ): ?array {
+		$start = self::span( $processor );
+		if ( in_array( $processor->get_tag(), array( 'IFRAME', 'SOURCE' ), true ) ) {
+			return $start;
+		}
+		$tag   = 'VIDEO' === $processor->get_tag() ? 'VIDEO' : 'AUDIO';
+		$depth = 1;
+		while ( $processor->next_tag(
+			array(
+				'tag_name'    => $tag,
+				'tag_closers' => 'visit',
+			)
+		) ) {
+			$depth += $processor->is_tag_closer() ? -1 : 1;
+			if ( 0 === $depth ) {
+				$end = self::span( $processor );
+				return array( $start[0], $end[0] + $end[1] - $start[0] );
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * The current token's byte offset and length. The processor keeps them in its bookmarks, which only
+	 * code in its class scope can read, so a closure is bound to that scope to read one.
+	 *
+	 * @param \WP_HTML_Tag_Processor $processor At a tag.
+	 * @return array{0: int, 1: int}
+	 */
+	private static function span( \WP_HTML_Tag_Processor $processor ): array {
+		$processor->set_bookmark( 'perflinks' );
+		$read = \Closure::bind( static fn( \WP_HTML_Tag_Processor $from ) => $from->bookmarks['perflinks'], null, \WP_HTML_Tag_Processor::class );
+		$span = $read( $processor );
+		$processor->release_bookmark( 'perflinks' );
+		return array( $span->start, $span->length );
+	}
+
+	/**
+	 * The content with each span removed.
+	 *
+	 * @param string                      $html  The content.
+	 * @param array<int, array{int, int}> $spans Offsets and lengths, in document order.
+	 */
+	private static function cut( string $html, array $spans ): string {
 		// From the end, so earlier offsets stay right.
 		foreach ( array_reverse( $spans ) as [ $start, $length ] ) {
 			$html = substr_replace( $html, '', $start, $length );
@@ -337,6 +376,13 @@ final class Editor {
 			throw new \InvalidArgumentException( esc_html__( 'Enter a web address starting with http:// or https://.', 'performant-broken-link-checker' ) );
 		}
 		return $url;
+	}
+
+	/**
+	 * Why a post with an unclosed tag was not unlinked.
+	 */
+	private static function unclosed(): \WP_Error {
+		return new \WP_Error( 'perflinks_unclosed', __( 'A tag in this post has no closing tag, so it was not changed.', 'performant-broken-link-checker' ) );
 	}
 
 	/**

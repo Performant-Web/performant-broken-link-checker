@@ -259,6 +259,79 @@ class EditorTest extends WP_UnitTestCase {
 		$this->assertSame( self::OLD, get_post_meta( $item, '_menu_item_url', true ) );
 	}
 
+	public function test_unlink_finds_an_iframe_closer_in_any_case_and_with_space_before_the_bracket() {
+		$content = "<!-- wp:html -->\n<p>One <iframe src=\"https://example.com/old\">x</IFRAME> two <iframe src=\"https://example.com/old\"></iframe > three</p>\n<!-- /wp:html -->\n\n<!-- wp:paragraph -->\n<p>After</p>\n<!-- /wp:paragraph -->";
+		$post_id = self::factory()->post->create( array( 'post_content' => $content ) );
+
+		$result = Editor::unlink( $this->link_id( self::OLD ) );
+
+		$this->assertSame( array( $post_id ), $result['changed'] );
+		$after = get_post_field( 'post_content', $post_id );
+		$this->assertSame( "<!-- wp:html -->\n<p>One  two  three</p>\n<!-- /wp:html -->\n\n<!-- wp:paragraph -->\n<p>After</p>\n<!-- /wp:paragraph -->", $after );
+		$this->assert_one_revision_and_blocks_kept( $post_id, $content, $after );
+	}
+
+	/**
+	 * A media element with no closer leaves the whole post as it was, even when an anchor before it matches.
+	 *
+	 * @dataProvider unclosed_media
+	 *
+	 * @param string $media The unclosed element and what follows it.
+	 */
+	public function test_unlink_leaves_a_post_with_an_unclosed_media_element_unchanged( string $media ) {
+		$content = '<p>Read <a href="https://example.com/old">this</a>.</p>' . $media;
+		$post_id = self::factory()->post->create( array( 'post_content' => $content ) );
+
+		$result = Editor::unlink( $this->link_id( self::OLD ) );
+
+		$this->assertSame( array(), $result['changed'] );
+		$this->assertSame( array( $post_id ), array_keys( $result['skipped'] ) );
+		$this->assertSame( 'A tag in this post has no closing tag, so it was not changed.', $result['skipped'][ $post_id ] );
+		$this->assertSame( $content, get_post_field( 'post_content', $post_id ) );
+		$this->assertCount( 0, wp_get_post_revisions( $post_id ) );
+	}
+
+	/**
+	 * Unclosed media elements, each followed by content that must stay.
+	 *
+	 * @return array<string, array{0: string}>
+	 */
+	public function unclosed_media(): array {
+		return array(
+			'iframe' => array( '<iframe src="https://example.com/old"><p>The rest of the post.</p>' ),
+			'video'  => array( '<video src="https://example.com/old"><p>The rest of the post.</p>' ),
+			'audio'  => array( '<audio src="https://example.com/old"></video><p>The rest of the post.</p>' ),
+		);
+	}
+
+	public function test_unlink_matches_a_nested_video_to_its_own_closer() {
+		$outer    = "<!-- wp:html -->\n<video src=\"https://example.com/old\"><video src=\"https://example.com/keep\">Inner</video>Outer</video> kept\n<!-- /wp:html -->";
+		$inner    = "<!-- wp:html -->\n<video src=\"https://example.com/keep\"><video src=\"https://example.com/old\">Inner</video>Outer</video> kept\n<!-- /wp:html -->";
+		$outer_id = self::factory()->post->create( array( 'post_content' => $outer ) );
+		$inner_id = self::factory()->post->create( array( 'post_content' => $inner ) );
+
+		$result = Editor::unlink( $this->link_id( self::OLD ) );
+
+		$this->assertEqualsCanonicalizing( array( $outer_id, $inner_id ), $result['changed'] );
+		$this->assertSame( "<!-- wp:html -->\n kept\n<!-- /wp:html -->", get_post_field( 'post_content', $outer_id ) );
+		$this->assertSame( "<!-- wp:html -->\n<video src=\"https://example.com/keep\">Outer</video> kept\n<!-- /wp:html -->", get_post_field( 'post_content', $inner_id ) );
+		$this->assert_one_revision_and_blocks_kept( $outer_id, $outer, get_post_field( 'post_content', $outer_id ) );
+		$this->assert_one_revision_and_blocks_kept( $inner_id, $inner, get_post_field( 'post_content', $inner_id ) );
+	}
+
+	/**
+	 * One revision keeps the content before the edit, and the new content round-trips through the block parser.
+	 *
+	 * @param int    $post_id The post.
+	 * @param string $before  Its content before the edit.
+	 * @param string $after   Its content now.
+	 */
+	private function assert_one_revision_and_blocks_kept( int $post_id, string $before, string $after ): void {
+		$this->assertSame( serialize_blocks( parse_blocks( $after ) ), $after );
+		$kept = array_filter( wp_list_pluck( wp_get_post_revisions( $post_id ), 'post_content' ), fn( $content ) => $content === $before );
+		$this->assertCount( 1, $kept );
+	}
+
 	/**
 	 * The stored id of a URL that a post already holds.
 	 *

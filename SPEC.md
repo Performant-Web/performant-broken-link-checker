@@ -150,7 +150,7 @@ Status: proposed, waits for Mike's `mike-approved` (issue #116; Mike, 2026-12-25
 
 ### F12 Embedded media (**v0.2**)
 - **What.** `src` of `<iframe>`, `<video>`, `<audio>` and `<source>` in everything F1 and F10 to F11 read, and the URL of an embed block. They are stored and checked as any link (F2, F3); an uploaded file that is gone is Broken at once (internal). **Not in v0.2:** knowing that a video was removed when its host still answers 200 with a "removed" page, because that needs each provider's own check and SPEC states no provider's behaviour (Open question 1). So a removed video shows as OK until its host answers with a failure, and is never called broken without three failed checks.
-- **Editing.** Tag attributes in posts are edited and unlinked through the tag processor as in F5 (Unlink removes the tag, and says so on the confirmation page, because there is no text to keep). An embed block's URL is shown read-only: "edit it in the editor".
+- **Editing.** Tag attributes in posts are edited and unlinked through the tag processor as in F5 (Unlink removes the tag, and says so on the confirmation page, because there is no text to keep). A video or audio is matched to its own closer, past any nested one; a post with an iframe, video or audio that is never closed is not unlinked and is named as not changed, so a malformed tag never removes the rest of the post (provisional, #131). An embed block's URL is shown read-only: "edit it in the editor".
 - **Empty/Error/Permission.** As F4, F5 and the shared rules; no embeds means nothing new appears.
 - **Given, when, then.**
   - Given a post with an iframe whose `src` returns 404, when the checks are confirmed, then the link is Broken with place "Embedded frame" and Edit URL works.

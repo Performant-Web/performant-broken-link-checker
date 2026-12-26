@@ -65,6 +65,7 @@ Paste your diagnostics: Tools → Broken Links → Copy diagnostics, or Site Hea
 = 0.1.0 =
 * In development.
 * Edit URL and Unlink now work on embedded frames, videos and audio (Unlink removes the player itself). Links in comments, custom fields, widgets, template parts and embed blocks are never changed; the notice says where to edit them, and a link only there is refused.
+* Unlink removes only the player that has the link, even when one video or audio sits inside another. A post with a frame, video or audio that is never closed is left unchanged and listed as not changed, so the rest of the post is never removed.
 * A "Found in" filter on Tools → Broken Links (posts and pages, comments, custom fields, widgets, template parts) and `wp performant-links list --found-in=<kind>`.
 * An event log, kept on the site: each link check (the host, the code and the time, never the page's path or query string) and each scan or recheck job's end, cancel or failure. The newest 200 are kept, in one option that is not loaded on every page.
 * Email me about new broken links (off by default): once a scan's rechecks have settled, one email lists the links that are newly broken (at most 20 named, the rest counted) with a link to Tools → Broken Links; never one email per link. A link that works again before then is left out. If the email cannot be sent, it is tried again at the next scan or recheck.
