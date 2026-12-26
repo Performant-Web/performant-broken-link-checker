@@ -32,6 +32,7 @@ final class Plugin {
 		Places::register();
 		Sources\Comments::register();
 		Scanner::register();
+		ExcludedCategories::register();
 		Rechecks::register();
 		WeeklyScan::register();
 		Admin\LinksScreen::register();

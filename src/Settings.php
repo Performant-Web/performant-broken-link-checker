@@ -101,8 +101,10 @@ final class Settings {
 		// Compared without case: email addresses are matched that way in practice, and WordPress does too.
 		$settings['email_to'] = 0 === strcasecmp( $to, (string) get_option( 'admin_email' ) ) ? '' : $to;
 
+		$before = self::excluded_categories();
 		update_option( self::OPTION, $settings, false );
 		ExcludedCategories::reset();
+		ExcludedCategories::changed( $before, $settings['excluded_categories'] );
 		WeeklyScan::schedule();
 	}
 }
