@@ -290,17 +290,46 @@ check_budget() {
 		return 0
 	fi
 	# shellcheck disable=SC2016 # expands inside the stack
+	# Deactivating a plugin can delete Action Scheduler's migration status. The
+	# next load then schedules the migration (about 8 queries) on whichever side
+	# is measured, so each side settles it first and the EXIT trap restores it.
 	step budget budget.log 'set -e
 		w() { runuser -u www-data -- wp "$@"; }
 		net=""; [ "$(w eval "echo is_multisite() ? 1 : 0;")" = 1 ] && net=--network
-		queries() { w profile stage --fields=stage,query_count --format=csv | awk -F, "NR > 1 { s += \$2 } END { print s + 0 }"; }
-		lower() { a=$(queries); b=$(queries); [ "$a" -le "$b" ] && echo "$a" || echo "$b"; }
-		trap "w plugin activate performant-broken-link-checker $net --quiet" EXIT
-		queries >/dev/null
-		on=$(lower)
+		AS=action_scheduler_migration_status
+		had=0; prev=""
+		if prev="$(w option get $AS 2>/dev/null)"; then had=1; fi
+		settle() {
+			w option update $AS complete --quiet
+			w cron event run --due-now --quiet
+		}
+		restore() {
+			if [ "$had" = 1 ]; then w option update $AS "$prev" --quiet; else w option delete $AS --quiet 2>/dev/null || true; fi
+		}
+		trap "restore; w plugin activate performant-broken-link-checker $net --quiet" EXIT
+		warm() { w profile stage --fields=stage,query_count --format=csv >/dev/null; }
+		measure() { # measure SIDE: this load'"'"'s stage rows go to the log; prints the total
+			local rows
+			rows="$(w profile stage --fields=stage,query_count --format=csv)"
+			echo "$rows" | sed "s/^/$1,/" >&2
+			echo "$rows" | awk -F, "NR > 1 { s += \$2 } END { print s + 0 }"
+		}
+		lower() { # lower SIDE: the lower of two measured loads
+			local a b
+			a="$(measure "$1")"; b="$(measure "$1")"
+			if [ "$a" -le "$b" ]; then echo "$a"; else echo "$b"; fi
+		}
+		settle
+		warm
+		on="$(lower active)"
+		echo "hooks, active:"
+		w profile hook --all --spotlight
 		w plugin deactivate performant-broken-link-checker $net --quiet
-		queries >/dev/null
-		off=$(lower)
+		settle
+		warm
+		off="$(lower inactive)"
+		echo "hooks, inactive:"
+		w profile hook --all --spotlight
 		echo "front-end queries: active $on, inactive $off"
 		[ "$on" -le "$off" ]'
 	line="$(grep -m1 '^front-end queries:' "$LOGS/budget.log" || tail -n1 "$LOGS/budget.log")"
