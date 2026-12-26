@@ -23,21 +23,24 @@ use WP_UnitTestCase;
 class LargeFixtureTest extends WP_UnitTestCase {
 
 	/**
-	 * Tab, page ("first" or "last"), search and post-type filter for each screen load checked.
+	 * Tab, page ("first" or "last"), search, post-type filter and Found in filter for each screen load checked.
 	 *
-	 * @return array<string, array{string, string, string, string}>
+	 * @return array<string, array{string, string, string, string, string}>
 	 */
 	public static function screens(): array {
 		return array(
-			'broken, first page'           => array( 'broken', 'first', '', '' ),
-			'broken, last page'            => array( 'broken', 'last', '', '' ),
-			'all, first page'              => array( 'all', 'first', '', '' ),
-			'all, last page'               => array( 'all', 'last', '', '' ),
-			'broken, search'               => array( 'broken', 'first', 'host77', '' ),
-			'all, search'                  => array( 'all', 'first', 'page/1234', '' ),
-			'broken, post type filter'     => array( 'broken', 'first', '', 'post' ),
-			'all, post type filter, last'  => array( 'all', 'last', '', 'post' ),
-			'all, search and type, page 1' => array( 'all', 'first', 'example', 'post' ),
+			'broken, first page'           => array( 'broken', 'first', '', '', '' ),
+			'broken, last page'            => array( 'broken', 'last', '', '', '' ),
+			'all, first page'              => array( 'all', 'first', '', '', '' ),
+			'all, last page'               => array( 'all', 'last', '', '', '' ),
+			'broken, search'               => array( 'broken', 'first', 'host77', '', '' ),
+			'all, search'                  => array( 'all', 'first', 'page/1234', '', '' ),
+			'broken, post type filter'     => array( 'broken', 'first', '', 'post', '' ),
+			'all, post type filter, last'  => array( 'all', 'last', '', 'post', '' ),
+			'all, search and type, page 1' => array( 'all', 'first', 'example', 'post', '' ),
+			'broken, found in comments'    => array( 'broken', 'first', '', '', 'comments' ),
+			'all, found in fields, last'   => array( 'all', 'last', '', '', 'fields' ),
+			'all, found in posts, search'  => array( 'all', 'first', 'example', '', 'posts' ),
 		);
 	}
 
@@ -79,8 +82,9 @@ class LargeFixtureTest extends WP_UnitTestCase {
 	 * @param string $page   first or last.
 	 * @param string $search Search text.
 	 * @param string $type   Post-type filter.
+	 * @param string $found  Found in filter.
 	 */
-	public function test_the_screen_stays_within_six_queries( string $tab, string $page, string $search, string $type ) {
+	public function test_the_screen_stays_within_six_queries( string $tab, string $page, string $search, string $type, string $found ) {
 		global $wpdb;
 		$this->seed();
 		$_GET = array(
@@ -89,6 +93,9 @@ class LargeFixtureTest extends WP_UnitTestCase {
 		);
 		if ( '' !== $type ) {
 			$_GET['link_type'] = $type;
+		}
+		if ( '' !== $found ) {
+			$_GET['found_in'] = $found;
 		}
 		if ( 'last' === $page ) {
 			$probe = new LinksTable( new Links() );
@@ -103,9 +110,10 @@ class LargeFixtureTest extends WP_UnitTestCase {
 		wp_salt( 'nonce' );
 		wp_get_current_user()->get_role_caps();
 		get_user_meta( get_current_user_id() );
+		get_userdata( get_current_user_id() );
 		$before = $wpdb->num_queries;
-		$this->render_table(); // Cold: the first load after seeding.
-		$cold = $wpdb->num_queries - $before;
+		$html   = $this->render_table(); // Cold: the first load after seeding.
+		$cold   = $wpdb->num_queries - $before;
 
 		$before = $wpdb->num_queries;
 		$times  = array();
@@ -122,6 +130,27 @@ class LargeFixtureTest extends WP_UnitTestCase {
 		$this->assertLessThanOrEqual( 6, $cold, 'cold queries' );
 		$this->assertLessThanOrEqual( 6, $warm, 'warm queries' );
 		$this->assertLessThan( 600, $median, 'median server ms' );
+		$labels = array(
+			'comments' => 'Comment on ',
+			'fields'   => 'Custom field on ',
+		);
+		if ( isset( $labels[ $found ] ) ) {
+			$this->assertStringContainsString( $labels[ $found ], $html );
+		}
+	}
+
+	public function test_ten_thousand_links_are_in_comments_and_fields() {
+		global $wpdb;
+		// phpcs:disable WordPress.DB.DirectDatabaseQuery
+		$this->seed();
+		$places = Lifecycle::places_table();
+		foreach ( array(
+			'comment'  => 5000,
+			'postmeta' => 5000,
+		) as $type => $expected ) {
+			$this->assertSame( $expected, (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(DISTINCT link_id) FROM %i WHERE object_type = %s', $places, $type ) ), $type );
+		}
+		// phpcs:enable WordPress.DB.DirectDatabaseQuery
 	}
 
 	public function test_the_fixture_has_no_zero_dates_and_reseeding_keeps_the_counts() {
@@ -234,13 +263,15 @@ class LargeFixtureTest extends WP_UnitTestCase {
 
 	/**
 	 * Load the screen's list as the page does.
+	 *
+	 * @return string The HTML.
 	 */
-	private function render_table(): void {
+	private function render_table(): string {
 		$table = new LinksTable( new Links() );
 		ob_start();
 		$table->prepare_items();
 		$table->views();
 		$table->display();
-		ob_end_clean();
+		return (string) ob_get_clean();
 	}
 }
