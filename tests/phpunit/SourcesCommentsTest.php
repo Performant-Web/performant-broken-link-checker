@@ -216,4 +216,68 @@ class SourcesCommentsTest extends WP_UnitTestCase {
 		$this->assertCount( 1, $places );
 		$this->assertSame( 'https://93.184.215.14/b', $places[0]['url'] );
 	}
+
+	private function all_places(): array {
+		global $wpdb;
+		return $wpdb->get_results( 'SELECT p.object_type, p.object_id, l.url FROM ' . Lifecycle::places_table() . ' p JOIN ' . Lifecycle::links_table() . ' l ON l.id = p.link_id ORDER BY p.id', ARRAY_A );
+	}
+
+	private function link_urls(): array {
+		global $wpdb;
+		return $wpdb->get_col( 'SELECT url FROM ' . Lifecycle::links_table() );
+	}
+
+	/**
+	 * The statements a callback runs, through the `query` filter.
+	 *
+	 * @param callable $callback The code to run.
+	 * @return string[]
+	 */
+	private function statements_during( callable $callback ): array {
+		$this->statements = array();
+		add_filter( 'query', array( $this, 'log_query' ) );
+		$callback();
+		remove_filter( 'query', array( $this, 'log_query' ) );
+		return $this->statements;
+	}
+
+	public function test_deleting_a_comment_that_links_one_url_twice_removes_both_places_and_the_link() {
+		$url = 'https://93.184.215.14/twice';
+		$id  = $this->comment( '<a href="' . $url . '">one</a> <a href="' . $url . '">two</a>' );
+		$this->scan();
+		$this->assertCount( 2, $this->places() );
+
+		wp_delete_comment( $id, true );
+
+		$this->assertSame( array(), $this->places() );
+		$this->assertNotContains( $url, $this->link_urls() );
+	}
+
+	public function test_deleting_a_comment_keeps_a_link_and_the_place_of_a_post_that_still_has_it() {
+		$url  = 'https://93.184.215.14/shared-with-post';
+		$id   = $this->comment( '<a href="' . $url . '">c</a>' );
+		$post = self::factory()->post->create( array( 'post_content' => '<a href="' . $url . '">p</a>' ) );
+		$this->scan();
+		$this->assertCount( 2, $this->all_places() );
+
+		wp_delete_comment( $id, true );
+
+		$this->assertSame( array(), $this->places() );
+		$this->assertContains( $url, $this->link_urls() );
+		$remaining = $this->all_places();
+		$this->assertCount( 1, $remaining );
+		$this->assertSame( 'post', $remaining[0]['object_type'] );
+		$this->assertSame( (string) $post, (string) $remaining[0]['object_id'] );
+	}
+
+	public function test_deleting_a_comment_adds_at_most_one_query_to_the_deletion_core_runs() {
+		$url = 'https://93.184.215.14/count';
+		$id  = $this->comment( '<a href="' . $url . '">x</a>' );
+		$this->scan();
+
+		$ours = array_filter( $this->statements_during( fn() => wp_delete_comment( $id, true ) ), fn( $sql ) => false !== strpos( $sql, Lifecycle::places_table() ) );
+
+		$this->assertLessThanOrEqual( 1, count( $ours ) );
+		$this->assertSame( array(), $this->places() );
+	}
 }
