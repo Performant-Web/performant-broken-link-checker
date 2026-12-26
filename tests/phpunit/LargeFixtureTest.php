@@ -113,7 +113,7 @@ class LargeFixtureTest extends WP_UnitTestCase {
 		get_userdata( get_current_user_id() );
 		$before = $wpdb->num_queries;
 		$html   = $this->render_table(); // Cold: the first load after seeding.
-		$cold = $wpdb->num_queries - $before;
+		$cold   = $wpdb->num_queries - $before;
 
 		$before = $wpdb->num_queries;
 		$times  = array();
