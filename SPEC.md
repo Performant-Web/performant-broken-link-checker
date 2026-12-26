@@ -80,7 +80,7 @@ Against **Broken Link Checker** (WPMU DEV), local engine, free:
 
 ## 8. Performance budget
 - Front-end page loads and admin screens other than ours: +0 queries, 0 bytes of our code (PR gate).
-- Saving a post: reading its links adds at most 3 queries and no HTTP request (a test counts them); time is recorded, judged nightly.
+- Saving a post: reading its links adds at most 3 queries and no HTTP request (a test counts them); time is recorded, judged nightly. Reads of our own options (the F13 category list) are not counted, as on our screen: an object cache holds them, and without one they add one query, so a save is at most 4 counting them.
 - A scan batch: at most 25 links or 20 seconds, whichever comes first; one request per host at a time, 1 second apart.
 - Our screen with 10,000 links: 6 queries or fewer and under 300 ms server time; with the cap of 50,000 (large fixture) under 600 ms.
 
@@ -178,7 +178,7 @@ Status: proposed, waits for Mike's `mike-approved` (issue #116; Mike, 2026-12-25
 - Front-end page loads and other admin screens: still +0 queries and 0 bytes of our code. The comment-deletion hook only runs on the request that deletes a comment: at most 1 query.
 - Saving a post: still at most 3 queries; with categories skipped, at most 4 (one term lookup), and still no HTTP request (a test counts them).
 - A scan batch of extra sources: at most 25 objects or 20 seconds, as in §8; one request per host at a time.
-- Our screen with 10,000 links and a Found in filter: 6 queries or fewer, under 300 ms; the 50,000 large fixture under 600 ms.
+- Our screen with 10,000 links and a Found in filter: 6 queries or fewer (our options and the category list of F13 warm in an object cache; cold, each is one more), under 300 ms; the 50,000 large fixture under 600 ms.
 
 ### 12.8 Open questions
 1. Removed embedded videos: which providers' own checks (if any) we may add. No provider's behaviour is written in this SPEC, so none is assumed. Needs research, and each provider contacted is an outside connection (Decision for Mike in the PR).
