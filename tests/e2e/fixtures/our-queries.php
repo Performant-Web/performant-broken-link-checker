@@ -39,8 +39,10 @@ function perflinks_ours_record(): void {
 		// first write and cached after; the PHPUnit budget tests (PlacesTest) measure warm, without it.
 		if ( str_contains( (string) ( $query[2] ?? '' ), 'Performant\\BrokenLinkChecker' ) && ! str_starts_with( (string) $query[0], 'SHOW FULL COLUMNS' ) ) {
 			++$ours;
-			// Reads of our own options are cached by an object cache; LinksScreenTest measures with them warm.
-			if ( ! str_contains( (string) $query[0], $wpdb->options ) ) {
+			// Reads of our own options and of the category list (F13, core's get_terms) are cached by an object
+			// cache; LinksScreenTest measures with them warm. `tables` leaves them out; `ours` counts them.
+			$cached = array( $wpdb->options, $wpdb->terms, $wpdb->term_taxonomy );
+			if ( array() === array_filter( $cached, static fn( $name ) => str_contains( (string) $query[0], $name ) ) ) {
 				++$tables;
 			}
 		}

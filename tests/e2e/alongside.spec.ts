@@ -182,16 +182,19 @@ test.describe( 'Alongside the conflict set', () => {
 		} );
 		const saves = oursLines().filter( ( line ) => 'POST' === line.method && line.uri.includes( 'wp/v2/posts' ) );
 		expect( saves, 'the save request was counted' ).toHaveLength( 1 );
-		expect( saves[ 0 ].ours, 'queries of ours on saving a post (Places, SPEC §8)' ).toBeLessThanOrEqual( 3 );
+		// Table queries, as on our screen below: since F13 (#145) a save reads the not-autoloaded settings
+		// option for the skipped categories, one more query only where no object cache holds it (SPEC §8).
+		expect( saves[ 0 ].tables, 'table queries of ours on saving a post (Places, SPEC §8)' ).toBeLessThanOrEqual( 3 );
+		expect( saves[ 0 ].ours, 'queries of ours on saving a post, with that one option read' ).toBeLessThanOrEqual( 4 );
 
 		// Found on save; it shows in a tab only once checked, so look in the links table.
 		const found = wpCli( `eval 'global $wpdb; echo (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->prefix}perflinks_links WHERE url = %s", "${ missing }" ) );'` );
 		expect( found.trim(), 'the link is found on save' ).toBe( '1' );
 
 		const withYoast = await screenCount();
-		// The 6 is SPEC §8's count with our options warm (LinksScreenTest), not with a cold object cache,
-		// where each option read is one more query, the same with Yoast on or off.
-		expect( withYoast.tables, "table queries of ours on our screen; SPEC §8's 6 is the count with options warm" ).toBeLessThanOrEqual( 6 );
+		// The 6 is SPEC §8's count with our options and the category list (F13, #147) warm (LinksScreenTest),
+		// not with a cold object cache, where each is one more query, the same with Yoast on or off.
+		expect( withYoast.tables, "table queries of ours on our screen; SPEC §8's 6 is the count with options and terms warm" ).toBeLessThanOrEqual( 6 );
 		expect( withYoast.ours, 'Yoast SEO adds no query of ours to our screen' ).toBeLessThanOrEqual( without.ours );
 	} );
 
