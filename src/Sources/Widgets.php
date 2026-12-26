@@ -143,8 +143,9 @@ final class Widgets {
 	 * @return array<string, true>
 	 */
 	private static function placed(): array {
+		// The option itself: core's wp_get_sidebars_widgets() caches per request and Plugin Check forbids it.
 		$set = array();
-		foreach ( (array) wp_get_sidebars_widgets() as $sidebar => $ids ) {
+		foreach ( (array) get_option( 'sidebars_widgets', array() ) as $sidebar => $ids ) {
 			if ( 'wp_inactive_widgets' === $sidebar || 'array_version' === $sidebar || 0 === strpos( (string) $sidebar, 'orphaned_widgets_' ) || ! is_array( $ids ) ) {
 				continue;
 			}

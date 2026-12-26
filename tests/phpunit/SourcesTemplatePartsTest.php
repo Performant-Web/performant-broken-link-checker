@@ -71,7 +71,6 @@ class SourcesTemplatePartsTest extends WP_UnitTestCase {
 	}
 
 	private function scan( string $stage ): void {
-		unset( $GLOBALS['_wp_sidebars_widgets'] ); // Core caches the placement for the request.
 		$state = array(
 			'stage' => $stage,
 			'after' => 0,

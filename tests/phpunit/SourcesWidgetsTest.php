@@ -36,7 +36,6 @@ class SourcesWidgetsTest extends WP_UnitTestCase {
 		delete_option( 'widget_custom_html' );
 		delete_option( 'widget_block' );
 		delete_option( 'sidebars_widgets' );
-		unset( $GLOBALS['_wp_sidebars_widgets'] );
 		perflinks_drop_tables();
 		parent::tear_down();
 	}
@@ -65,7 +64,6 @@ class SourcesWidgetsTest extends WP_UnitTestCase {
 	}
 
 	private function scan(): void {
-		unset( $GLOBALS['_wp_sidebars_widgets'] ); // Core caches the placement for the request.
 		$state = array(
 			'stage' => 'widgets',
 			'after' => 0,
