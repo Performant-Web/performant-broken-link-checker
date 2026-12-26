@@ -72,4 +72,21 @@ class SettingsTest extends WP_UnitTestCase {
 		Settings::update( array( 'weekly' => true ) );
 		$this->assertTrue( Settings::keep_data(), 'Updating weekly alone keeps Keep data.' );
 	}
+
+	public function test_excluded_categories_are_unique_ints_and_a_deleted_one_is_dropped() {
+		$a = self::factory()->category->create();
+		$b = self::factory()->category->create();
+		Settings::update( array( 'email_to' => 'links@example.org' ) );
+
+		Settings::update( array( 'excluded_categories' => array( (string) $a, $a, $b, 0, -3 ) ) );
+		$this->assertSame( array( $a, $b ), Settings::excluded_categories() );
+		$this->assertSame( 'links@example.org', Settings::get( 'email_to' ) );
+		$this->assertTrue( Settings::get( 'weekly' ) );
+		$this->assertFalse( Settings::get( 'email' ) );
+		$this->assertFalse( Settings::keep_data() );
+
+		wp_delete_term( $b, 'category' );
+		Settings::update( array( 'weekly' => false ) );
+		$this->assertSame( array( $a ), Settings::excluded_categories() );
+	}
 }

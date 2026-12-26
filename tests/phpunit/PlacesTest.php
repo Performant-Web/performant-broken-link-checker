@@ -9,6 +9,7 @@ namespace Performant\BrokenLinkChecker\Tests;
 
 use Performant\BrokenLinkChecker\Lifecycle;
 use Performant\BrokenLinkChecker\Places;
+use Performant\BrokenLinkChecker\Settings;
 use WP_UnitTestCase;
 
 // phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- Test inspection of our own tables.
@@ -156,6 +157,47 @@ class PlacesTest extends WP_UnitTestCase {
 
 		$this->assertLessThanOrEqual( 3, $with - $without );
 		$this->assertContains( 'https://example.com/d', $this->urls( 'post', $post_id ) );
+	}
+
+	public function test_a_post_in_a_ticked_category_has_no_places_and_the_save_stays_within_budget() {
+		global $wpdb;
+		add_filter(
+			'pre_http_request',
+			function () {
+				$this->fail( 'Saving a post made an HTTP request.' );
+			}
+		);
+		$cat     = self::factory()->category->create();
+		$post_id = self::factory()->post->create( array( 'post_content' => self::CONTENT ) );
+		$this->assertNotEmpty( $this->urls( 'post', $post_id ) );
+		$update = fn( int $n ) => wp_update_post(
+			array(
+				'ID'            => $post_id,
+				'post_content'  => self::CONTENT . $n,
+				'post_category' => array( $cat ),
+			)
+		);
+
+		Settings::update( array( 'excluded_categories' => array( $cat ) ) );
+		$update( 1 );
+		$this->assertSame( array(), $this->urls( 'post', $post_id ) );
+
+		// Budget: compare a save with the hook against one without it.
+		$measure = function ( int $n ) use ( $wpdb, $update ) {
+			$before = $wpdb->num_queries;
+			$update( $n );
+			return $wpdb->num_queries - $before;
+		};
+		$with    = $measure( 2 );
+		remove_action( 'save_post', array( Places::class, 'on_save_post' ) );
+		$without = $measure( 3 );
+		add_action( 'save_post', array( Places::class, 'on_save_post' ), 10, 2 );
+		$this->assertLessThanOrEqual( 4, $with - $without );
+
+		Settings::update( array( 'excluded_categories' => array() ) );
+		$update( 4 );
+		$this->assertNotEmpty( $this->urls( 'post', $post_id ) );
+		delete_option( Settings::OPTION );
 	}
 
 	public function test_a_custom_menu_link_is_a_menu_item_place_and_a_page_item_is_not() {

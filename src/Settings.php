@@ -18,10 +18,11 @@ final class Settings {
 	public const OPTION = 'perflinks_settings';
 
 	private const DEFAULTS = array(
-		'weekly'    => true,
-		'email'     => false,
-		'email_to'  => '',
-		'keep_data' => false,
+		'weekly'              => true,
+		'email'               => false,
+		'email_to'            => '',
+		'keep_data'           => false,
+		'excluded_categories' => array(),
 	);
 
 	/**
@@ -37,7 +38,31 @@ final class Settings {
 			return false;
 		}
 		$value = $stored[ $key ] ?? self::DEFAULTS[ $key ];
+		if ( is_array( self::DEFAULTS[ $key ] ) ) {
+			return false;
+		}
 		return is_bool( self::DEFAULTS[ $key ] ) ? (bool) $value : (string) $value;
+	}
+
+	/**
+	 * The ticked category ids (F13).
+	 *
+	 * @return int[]
+	 */
+	public static function excluded_categories(): array {
+		$stored = get_option( self::OPTION, array() );
+		$ids    = is_array( $stored ) && is_array( $stored['excluded_categories'] ?? null ) ? $stored['excluded_categories'] : array();
+		return self::clean_ids( $ids );
+	}
+
+	/**
+	 * Unique positive ints.
+	 *
+	 * @param array<mixed> $ids Raw ids.
+	 * @return int[]
+	 */
+	private static function clean_ids( array $ids ): array {
+		return array_values( array_unique( array_filter( array_map( 'intval', $ids ), fn( $id ) => $id > 0 ) ) );
 	}
 
 	/**
@@ -64,16 +89,20 @@ final class Settings {
 	public static function update( array $values ): void {
 		$settings = array();
 		foreach ( array_keys( self::DEFAULTS ) as $key ) {
-			$settings[ $key ] = array_key_exists( $key, $values ) ? $values[ $key ] : self::get( $key );
+			$settings[ $key ] = array_key_exists( $key, $values ) ? $values[ $key ] : ( 'excluded_categories' === $key ? self::excluded_categories() : self::get( $key ) );
 		}
-		$settings['weekly']    = (bool) $settings['weekly'];
-		$settings['email']     = (bool) $settings['email'];
-		$settings['keep_data'] = (bool) $settings['keep_data'];
-		$to                    = trim( (string) $settings['email_to'] );
+		// A ticked category that was deleted is dropped here.
+		$ids                             = self::clean_ids( (array) $settings['excluded_categories'] );
+		$settings['excluded_categories'] = array_values( array_filter( $ids, fn( $id ) => (bool) term_exists( $id, 'category' ) ) );
+		$settings['weekly']              = (bool) $settings['weekly'];
+		$settings['email']               = (bool) $settings['email'];
+		$settings['keep_data']           = (bool) $settings['keep_data'];
+		$to                              = trim( (string) $settings['email_to'] );
 		// Compared without case: email addresses are matched that way in practice, and WordPress does too.
 		$settings['email_to'] = 0 === strcasecmp( $to, (string) get_option( 'admin_email' ) ) ? '' : $to;
 
 		update_option( self::OPTION, $settings, false );
+		ExcludedCategories::reset();
 		WeeklyScan::schedule();
 	}
 }
