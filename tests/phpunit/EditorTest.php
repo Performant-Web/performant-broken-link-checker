@@ -23,6 +23,13 @@ class EditorTest extends WP_UnitTestCase {
 
 	private const CLASSIC = '<p>Classic <a href="https://example.com/old">old link</a> here.</p>';
 
+	/**
+	 * The one post the current user may not edit, set by a test.
+	 *
+	 * @var int
+	 */
+	private int $locked_post = 0;
+
 	public function set_up() {
 		parent::set_up();
 		perflinks_install_real_tables( $this );
@@ -34,6 +41,7 @@ class EditorTest extends WP_UnitTestCase {
 	}
 
 	public function tear_down() {
+		remove_filter( 'map_meta_cap', array( $this, 'forbid_edit_of_locked_post' ), 10 );
 		parent::tear_down();
 		perflinks_drop_tables();
 	}
@@ -159,6 +167,38 @@ class EditorTest extends WP_UnitTestCase {
 		$result = Editor::replace_url( $link_id, self::NEW );
 		$this->assertEqualsCanonicalizing( array( $kept, $theirs ), $result['changed'] );
 		$this->assertSame( array( $gone => 'The link is no longer in this post.' ), $result['skipped'] );
+	}
+
+	public function test_a_user_who_cannot_edit_one_post_is_refused_by_edit_url_and_unlink() {
+		$locked            = self::factory()->post->create( array( 'post_content' => self::CLASSIC ) );
+		$link_id           = $this->link_id( self::OLD );
+		$before            = get_post_field( 'post_content', $locked );
+		$revisions         = count( wp_get_post_revisions( $locked ) );
+		$this->locked_post = $locked;
+		add_filter( 'map_meta_cap', array( $this, 'forbid_edit_of_locked_post' ), 10, 4 );
+
+		foreach ( array( Editor::replace_url( $link_id, self::NEW ), Editor::unlink( $link_id ) ) as $result ) {
+			$this->assertSame( array(), $result['changed'] );
+			$this->assertSame( array( $locked => "You can't edit this post." ), $result['skipped'] );
+		}
+		$this->assertSame( $before, get_post_field( 'post_content', $locked ) );
+		$this->assertCount( $revisions, wp_get_post_revisions( $locked ), 'A refused post gets no revision.' );
+	}
+
+	/**
+	 * Deny edit_post for the locked post only, as if the user lacked the edit right on that one post.
+	 *
+	 * @param string[] $caps    The primitive capabilities required.
+	 * @param string   $cap     The meta capability being checked.
+	 * @param int      $user_id The user.
+	 * @param array    $args    The arguments of the check; the post id comes first.
+	 * @return string[]
+	 */
+	public function forbid_edit_of_locked_post( array $caps, string $cap, int $user_id, array $args ): array {
+		if ( 'edit_post' === $cap && isset( $args[0] ) && (int) $args[0] === $this->locked_post ) {
+			return array( 'do_not_allow' );
+		}
+		return $caps;
 	}
 
 	public function test_an_unsafe_new_url_throws() {
