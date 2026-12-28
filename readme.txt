@@ -78,6 +78,7 @@ Paste your diagnostics: Tools → Broken Links → Copy diagnostics, or Site Hea
 
 = 0.1.0 =
 * First release.
+* The plugin zip leaves out the development notes (research/, docs/release-read.md) and the agent settings folder (.claude/).
 * Finds the links in published posts and pages, custom menus, approved comments, custom fields, text, custom HTML and block widgets, block-theme template parts, and embedded frames, videos and audio. A post's links are read again when you save it, with no request to other sites.
 * Checks the links in the background, in small batches, one request at a time to each site and at least a second apart. Nothing runs when your pages load.
 * A link is Broken only after three failed checks over at least 24 hours. A site that refuses automated checks is shown as Could not verify, never as Broken. A link to a page on your own site that is gone is Broken at once. A removed video on a site that still answers 200 is not detected.
