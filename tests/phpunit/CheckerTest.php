@@ -39,6 +39,15 @@ class CheckerTest extends WP_UnitTestCase {
 		EventLog::reset();
 		delete_option( EventLog::OPTION );
 		add_filter( 'pre_http_request', array( $this, 'respond' ), 10, 3 );
+		// A stack may define WP_HOME as localhost; core allows a private address for the site's own host.
+		add_filter( 'pre_option_home', array( $this, 'home' ) );
+	}
+
+	/**
+	 * A home URL that is not localhost, whatever the stack's WP_HOME says.
+	 */
+	public function home(): string {
+		return 'https://mysite.test';
 	}
 
 	/**

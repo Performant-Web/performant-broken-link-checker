@@ -144,8 +144,9 @@ class DiagnosticsTest extends WP_UnitTestCase {
 	}
 
 	public function test_a_request_shows_internal_or_external_and_never_the_other_sites_host() {
-		$home = (string) get_option( 'home' );
-		update_option( 'home', 'https://mysite.test' );
+		// A filter, not update_option(): a stack that defines WP_HOME ignores the option.
+		$home = static fn() => 'https://mysite.test';
+		add_filter( 'pre_option_home', $home );
 		EventLog::add( 'request', 'other.example', 404, 12, 'HEAD, 0 redirects' );
 		EventLog::add( 'request', 'mysite.test', 200, 5, 'HEAD, 0 redirects' );
 		EventLog::flush();
@@ -157,7 +158,7 @@ class DiagnosticsTest extends WP_UnitTestCase {
 		$this->assertStringNotContainsString( 'other.example', $log );
 		$this->assertStringNotContainsString( 'mysite.test', $log );
 		$this->assertStringNotContainsString( 'other.example', ( new Diagnostics() )->text() );
-		update_option( 'home', $home );
+		remove_filter( 'pre_option_home', $home );
 	}
 
 	public function test_a_cap_and_a_stopped_scan_are_problems() {
