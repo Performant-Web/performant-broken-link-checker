@@ -25,6 +25,8 @@ export async function seedFailingLinks( page: Page, requestUtils: RequestUtils )
 		content:
 			`<!-- wp:paragraph --><p>See <a href="${ home }/perflinks-lab/404">the missing page</a> and <a href="${ home }/perflinks-lab/410">the gone page</a>.</p><!-- /wp:paragraph -->`,
 	} );
+	// A scan an earlier spec left running disables the button (nightly run 52095574848): let it end first.
+	await waitForScanEnd( page );
 	await page.goto( SCREEN );
 	await page.getByRole( 'button', { name: 'Scan now' } ).click();
 	await waitForScanEnd( page );
