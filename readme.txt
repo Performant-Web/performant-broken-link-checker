@@ -1,4 +1,5 @@
 === Performant Broken Link Checker ===
+Contributors: performantweb
 Tags: broken links, link checker, 404, dead links, redirects
 Requires at least: 6.8
 Tested up to: 7.2
