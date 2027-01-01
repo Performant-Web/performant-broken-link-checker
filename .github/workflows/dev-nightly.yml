@@ -34,7 +34,7 @@ jobs:
     steps:
       - id: plan
         if: github.event_name == 'schedule'
-        uses: Performant-Web/ci/.github/actions/ci-plan@604d698d39456c7233702d504ff9a4228e0f5fe2 # main 2026-12-28 (ci#100: npm 11)
+        uses: Performant-Web/ci/.github/actions/ci-plan@e5b25828fd532edb410ee7c1667a6098a0a68f11 # main 2026-12-28 (ci#100: npm 11)
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.plan.outputs.mode != 'skip'
