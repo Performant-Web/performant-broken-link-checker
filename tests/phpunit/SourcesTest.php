@@ -112,8 +112,7 @@ class SourcesTest extends WP_UnitTestCase {
 				'post_category' => array( $cat ),
 			)
 		);
-		$ids = new \ReflectionMethod( Sources::class, 'post_ids' );
-		$ids->setAccessible( true );
+		$ids = perflinks_accessible( new \ReflectionMethod( Sources::class, 'post_ids' ) );
 
 		$this->assertSame( array( $one, $two, $two + 1 ), $ids->invoke( null, 0 ), 'None ticked: all three, in ID order.' );
 
