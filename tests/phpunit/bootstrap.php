@@ -19,6 +19,7 @@ if ( ! file_exists( $perflinks_tests_dir . '/includes/functions.php' ) ) {
 define( 'WP_TESTS_PHPUNIT_POLYFILLS_PATH', dirname( __DIR__, 2 ) . '/vendor/yoast/phpunit-polyfills' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound
 
 require_once $perflinks_tests_dir . '/includes/functions.php';
+require_once __DIR__ . '/accessible.php';
 
 // WooCommerce, when the site has it (bin/dev up with WOOCOMMERCE=on); its tests skip without it.
 $perflinks_woocommerce = dirname( __DIR__, 3 ) . '/woocommerce/woocommerce.php';
